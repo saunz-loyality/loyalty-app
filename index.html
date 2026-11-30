@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 16px; border-bottom: 5px solid #FDC82F; }
+    header h1 { margin: 0; font-size: 20px; }
+    main { padding: 16px; max-width: 600px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 8px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    input { width: 100%; padding: 14px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    #reader { width: 100%; margin-top: 10px; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    ul { padding-left: 20px; margin: 8px 0 0; }
+    li { font-size: 16px; margin-bottom: 4px; word-break: break-all; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <header><h1>Scanner Test</h1></header>
+  <main>
+
+    <div class="card">
+      <h2>1. Camera scanner</h2>
+      <p class="muted">Tap Start, allow camera access, then point at a barcode.</p>
+      <div id="reader"></div>
+      <button id="startBtn" onclick="startCamera()">Start Camera</button>
+      <button id="stopBtn" class="secondary" onclick="stopCamera()" disabled>Stop Camera</button>
+      <p id="camStatus" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <h2>2. USB / Bluetooth scanner</h2>
+      <p class="muted">Tap the box, then scan with the scanner (or type a number and press Enter).</p>
+      <input id="scanInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Scan here...">
+    </div>
+
+    <div class="card">
+      <h2>Scanned codes</h2>
+      <ul id="results"><li class="muted">Nothing scanned yet.</li></ul>
+    </div>
+
+  </main>
+
+  <script>
+    var scanner = null;
+    var lastCode = '';
+    var lastTime = 0;
+    var firstResult = true;
+
+    function setStatus(text, cls) {
+      var el = document.getElementById('camStatus');
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function addResult(source, code) {
+      var list = document.getElementById('results');
+      if (firstResult) { list.textContent = ''; firstResult = false; }
+      var li = document.createElement('li');
+      li.textContent = source + ': ' + code;
+      list.insertBefore(li, list.firstChild);
+    }
+
+    function onScanSuccess(decodedText, decodedResult) {
+      var now = Date.now();
+      // Ignore the same code seen again within 3 seconds
+      if (decodedText === lastCode && now - lastTime < 3000) { return; }
+      lastCode = decodedText;
+      lastTime = now;
+      var fmt = (decodedResult && decodedResult.result && decodedResult.result.format &&
+                 decodedResult.result.format.formatName) ? decodedResult.result.format.formatName : 'unknown';
+      addResult('Camera (' + fmt + ')', decodedText);
+      setStatus('Scanned: ' + decodedText, 'ok');
+    }
+
+    function startCamera() {
+      if (typeof Html5Qrcode === 'undefined') {
+        setStatus('Scanner library did not load. Check internet connection.', 'bad');
+        return;
+      }
+      document.getElementById('startBtn').disabled = true;
+      setStatus('Starting camera...', 'muted');
+
+      var F = Html5QrcodeSupportedFormats;
+      scanner = new Html5Qrcode('reader', {
+        formatsToSupport: [F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.QR_CODE],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false
+      });
+
+      scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 280, height: 140 } },
+        onScanSuccess,
+        function () { /* no code in frame yet - ignore */ }
+      ).then(function () {
+        document.getElementById('stopBtn').disabled = false;
+        setStatus('Camera is running. Point at a barcode.', 'ok');
+      }).catch(function (err) {
+        document.getElementById('startBtn').disabled = false;
+        var name = (err && err.name) ? err.name : '';
+        var msg = (err && err.message) ? err.message : String(err);
+        setStatus('Camera failed. ' + name + ' ' + msg, 'bad');
+      });
+    }
+
+    function stopCamera() {
+      if (!scanner) { return; }
+      scanner.stop().then(function () {
+        scanner.clear();
+        document.getElementById('startBtn').disabled = false;
+        document.getElementById('stopBtn').disabled = true;
+        setStatus('Camera stopped.', 'muted');
+      }).catch(function (err) {
+        setStatus('Could not stop camera: ' + err, 'bad');
+      });
+    }
+
+    // USB / Bluetooth scanners type the code and press Enter
+    document.getElementById('scanInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        var value = this.value.trim();
+        if (value) { addResult('Keyboard/USB', value); }
+        this.value = '';
+      }
+    });
+  </script>
+</body>
+</html>
