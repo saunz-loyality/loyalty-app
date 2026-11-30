@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <base target="_top">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scanner Test v2</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
@@ -26,16 +26,17 @@
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
-  <header><h1>Scanner Test</h1></header>
+  <header><h1>Scanner Test v2</h1></header>
   <main>
 
     <div class="card">
       <h2>1. Camera scanner</h2>
-      <p class="muted">Tap Start, allow camera access, then point at a barcode.</p>
+      <p class="muted">Tips: use a printed barcode, hold the phone 15-25 cm away, good light, barcode flat and horizontal, fill the box. Wait 2 seconds for focus.</p>
       <div id="reader"></div>
       <button id="startBtn" onclick="startCamera()">Start Camera</button>
       <button id="stopBtn" class="secondary" onclick="stopCamera()" disabled>Stop Camera</button>
       <p id="camStatus" class="muted"></p>
+      <p id="videoInfo" class="muted"></p>
     </div>
 
     <div class="card">
@@ -73,7 +74,6 @@
 
     function onScanSuccess(decodedText, decodedResult) {
       var now = Date.now();
-      // Ignore the same code seen again within 3 seconds
       if (decodedText === lastCode && now - lastTime < 3000) { return; }
       lastCode = decodedText;
       lastTime = now;
@@ -98,14 +98,33 @@
         verbose: false
       });
 
-      scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 280, height: 140 } },
-        onScanSuccess,
-        function () { /* no code in frame yet - ignore */ }
-      ).then(function () {
+      var cameraConfig = {
+        facingMode: 'environment',
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      };
+
+      var scanConfig = {
+        fps: 15,
+        qrbox: function (viewfinderWidth, viewfinderHeight) {
+          return {
+            width: Math.floor(viewfinderWidth * 0.9),
+            height: Math.floor(Math.min(viewfinderHeight * 0.55, 220))
+          };
+        }
+      };
+
+      scanner.start(cameraConfig, scanConfig, onScanSuccess, function () { })
+      .then(function () {
         document.getElementById('stopBtn').disabled = false;
         setStatus('Camera is running. Point at a barcode.', 'ok');
+        try {
+          var s = scanner.getRunningTrackSettings();
+          document.getElementById('videoInfo').textContent =
+            'Video: ' + s.width + 'x' + s.height + ' @ ' + Math.round(s.frameRate || 0) + ' fps';
+        } catch (e) {
+          document.getElementById('videoInfo').textContent = 'Video info not available.';
+        }
       }).catch(function (err) {
         document.getElementById('startBtn').disabled = false;
         var name = (err && err.name) ? err.name : '';
@@ -120,13 +139,13 @@
         scanner.clear();
         document.getElementById('startBtn').disabled = false;
         document.getElementById('stopBtn').disabled = true;
+        document.getElementById('videoInfo').textContent = '';
         setStatus('Camera stopped.', 'muted');
       }).catch(function (err) {
         setStatus('Could not stop camera: ' + err, 'bad');
       });
     }
 
-    // USB / Bluetooth scanners type the code and press Enter
     document.getElementById('scanInput').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         var value = this.value.trim();
