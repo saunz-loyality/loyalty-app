@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scanner Test v2</title>
+  <title>Scanner Test v3</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
@@ -26,7 +26,7 @@
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
-  <header><h1>Scanner Test v2</h1></header>
+  <header><h1>Scanner Test v3</h1></header>
   <main>
 
     <div class="card">
@@ -98,14 +98,17 @@
         verbose: false
       });
 
-      var cameraConfig = {
-        facingMode: 'environment',
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
-      };
+      // The library requires exactly ONE key here
+      var cameraConfig = { facingMode: 'environment' };
 
+      // Resolution goes in the scan settings via videoConstraints
       var scanConfig = {
         fps: 15,
+        videoConstraints: {
+          facingMode: 'environment',
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
         qrbox: function (viewfinderWidth, viewfinderHeight) {
           return {
             width: Math.floor(viewfinderWidth * 0.9),
