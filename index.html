@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scanner Test v3</title>
+  <title>Scanner Test v4</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
@@ -16,27 +16,30 @@
     button.secondary { background: #555; }
     button:disabled { background: #999; }
     input { width: 100%; padding: 14px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
-    #reader { width: 100%; margin-top: 10px; }
+    .videoWrap { background: #000; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+    video { width: 100%; display: block; max-height: 60vh; }
     .ok { color: #1a7f37; font-weight: bold; }
     .bad { color: #b00020; font-weight: bold; }
     .muted { color: #666; font-size: 14px; }
     ul { padding-left: 20px; margin: 8px 0 0; }
     li { font-size: 16px; margin-bottom: 4px; word-break: break-all; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/iife/reader/index.js"></script>
 </head>
 <body>
-  <header><h1>Scanner Test v3</h1></header>
+  <header><h1>Scanner Test v4</h1></header>
   <main>
 
     <div class="card">
       <h2>1. Camera scanner</h2>
-      <p class="muted">Tips: use a printed barcode, hold the phone 15-25 cm away, good light, barcode flat and horizontal, fill the box. Wait 2 seconds for focus.</p>
-      <div id="reader"></div>
+      <p class="muted">Tips: use a flat printed barcode, hold the phone 20-25 cm away, good light, avoid glare. The whole camera picture is scanned, so the barcode can be anywhere in view. Move slowly closer/farther until it looks sharp.</p>
+      <div class="videoWrap"><video id="video" playsinline muted autoplay></video></div>
+      <canvas id="work" style="display:none;"></canvas>
       <button id="startBtn" onclick="startCamera()">Start Camera</button>
       <button id="stopBtn" class="secondary" onclick="stopCamera()" disabled>Stop Camera</button>
       <p id="camStatus" class="muted"></p>
       <p id="videoInfo" class="muted"></p>
+      <p id="statsInfo" class="muted"></p>
     </div>
 
     <div class="card">
@@ -53,10 +56,23 @@
   </main>
 
   <script>
-    var scanner = null;
+    var video = document.getElementById('video');
+    var canvas = document.getElementById('work');
+    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    var stream = null;
+    var running = false;
+    var busy = false;
+    var lastRun = 0;
+    var frames = 0;
+    var lastMs = 0;
     var lastCode = '';
     var lastTime = 0;
     var firstResult = true;
+
+    var MAX_SIDE = 1280;       // largest picture side we analyse
+    var MIN_INTERVAL = 120;    // milliseconds between checks
+    var readerOptions = { tryHarder: true, tryRotate: true, maxNumberOfSymbols: 1 };
 
     function setStatus(text, cls) {
       var el = document.getElementById('camStatus');
@@ -72,81 +88,115 @@
       list.insertBefore(li, list.firstChild);
     }
 
-    function onScanSuccess(decodedText, decodedResult) {
-      var now = Date.now();
-      if (decodedText === lastCode && now - lastTime < 3000) { return; }
-      lastCode = decodedText;
-      lastTime = now;
-      var fmt = (decodedResult && decodedResult.result && decodedResult.result.format &&
-                 decodedResult.result.format.formatName) ? decodedResult.result.format.formatName : 'unknown';
-      addResult('Camera (' + fmt + ')', decodedText);
-      setStatus('Scanned: ' + decodedText, 'ok');
+    function engineReady() {
+      return typeof ZXingWASM !== 'undefined' && typeof ZXingWASM.readBarcodes === 'function';
     }
 
-    function startCamera() {
-      if (typeof Html5Qrcode === 'undefined') {
-        setStatus('Scanner library did not load. Check internet connection.', 'bad');
+    function updateStats() {
+      document.getElementById('statsInfo').textContent =
+        'Frames checked: ' + frames + '  |  last check: ' + lastMs + ' ms';
+    }
+
+    function onScan(text, format) {
+      var now = Date.now();
+      if (text === lastCode && now - lastTime < 3000) { return; }
+      lastCode = text;
+      lastTime = now;
+      addResult('Camera (' + format + ')', text);
+      setStatus('Scanned: ' + text, 'ok');
+    }
+
+    async function scanFrame() {
+      var vw = video.videoWidth;
+      var vh = video.videoHeight;
+      var scale = Math.min(1, MAX_SIDE / Math.max(vw, vh));
+      var w = Math.round(vw * scale);
+      var h = Math.round(vh * scale);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.drawImage(video, 0, 0, w, h);
+      var imageData = ctx.getImageData(0, 0, w, h);
+
+      var t0 = performance.now();
+      var results = await ZXingWASM.readBarcodes(imageData, readerOptions);
+      lastMs = Math.round(performance.now() - t0);
+      frames++;
+      updateStats();
+
+      for (var i = 0; i < results.length; i++) {
+        var r = results[i];
+        if (r && r.text && r.isValid !== false) {
+          onScan(r.text, r.format || 'unknown');
+        }
+      }
+    }
+
+    function tick(ts) {
+      if (!running) { return; }
+      requestAnimationFrame(tick);
+      if (busy || ts - lastRun < MIN_INTERVAL) { return; }
+      if (video.readyState < 2 || !video.videoWidth) { return; }
+      busy = true;
+      lastRun = ts;
+      scanFrame()
+        .catch(function (err) {
+          setStatus('Scan error: ' + (err && err.message ? err.message : err), 'bad');
+        })
+        .then(function () { busy = false; });
+    }
+
+    async function startCamera() {
+      if (!engineReady()) {
+        setStatus('Scanner engine did not load. Check internet connection and refresh the page.', 'bad');
         return;
       }
       document.getElementById('startBtn').disabled = true;
-      setStatus('Starting camera...', 'muted');
+      setStatus('Starting camera... (first start can take a few seconds)', 'muted');
 
-      var F = Html5QrcodeSupportedFormats;
-      scanner = new Html5Qrcode('reader', {
-        formatsToSupport: [F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.QR_CODE],
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-        verbose: false
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          }
+        });
+        video.srcObject = stream;
+        await video.play();
 
-      // The library requires exactly ONE key here
-      var cameraConfig = { facingMode: 'environment' };
+        var s = stream.getVideoTracks()[0].getSettings();
+        document.getElementById('videoInfo').textContent =
+          'Video: ' + s.width + 'x' + s.height + ' @ ' + Math.round(s.frameRate || 0) + ' fps';
 
-      // Resolution goes in the scan settings via videoConstraints
-      var scanConfig = {
-        fps: 15,
-        videoConstraints: {
-          facingMode: 'environment',
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
-        qrbox: function (viewfinderWidth, viewfinderHeight) {
-          return {
-            width: Math.floor(viewfinderWidth * 0.9),
-            height: Math.floor(Math.min(viewfinderHeight * 0.55, 220))
-          };
-        }
-      };
-
-      scanner.start(cameraConfig, scanConfig, onScanSuccess, function () { })
-      .then(function () {
+        frames = 0;
+        lastMs = 0;
+        updateStats();
+        running = true;
         document.getElementById('stopBtn').disabled = false;
         setStatus('Camera is running. Point at a barcode.', 'ok');
-        try {
-          var s = scanner.getRunningTrackSettings();
-          document.getElementById('videoInfo').textContent =
-            'Video: ' + s.width + 'x' + s.height + ' @ ' + Math.round(s.frameRate || 0) + ' fps';
-        } catch (e) {
-          document.getElementById('videoInfo').textContent = 'Video info not available.';
-        }
-      }).catch(function (err) {
+        requestAnimationFrame(tick);
+      } catch (err) {
         document.getElementById('startBtn').disabled = false;
         var name = (err && err.name) ? err.name : '';
         var msg = (err && err.message) ? err.message : String(err);
         setStatus('Camera failed. ' + name + ' ' + msg, 'bad');
-      });
+      }
     }
 
     function stopCamera() {
-      if (!scanner) { return; }
-      scanner.stop().then(function () {
-        scanner.clear();
-        document.getElementById('startBtn').disabled = false;
-        document.getElementById('stopBtn').disabled = true;
-        document.getElementById('videoInfo').textContent = '';
-        setStatus('Camera stopped.', 'muted');
-      }).catch(function (err) {
-        setStatus('Could not stop camera: ' + err, 'bad');
-      });
+      running = false;
+      if (stream) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        stream = null;
+      }
+      video.srcObject = null;
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+      document.getElementById('videoInfo').textContent = '';
+      setStatus('Camera stopped.', 'muted');
     }
 
     document.getElementById('scanInput').addEventListener('keydown', function (e) {
