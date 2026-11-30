@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>API Test</title>
+  <title>API Test v2</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
@@ -23,12 +23,12 @@
   </style>
 </head>
 <body>
-  <header><h1>API Connection Test</h1></header>
+  <header><h1>API Connection Test v2</h1></header>
   <main>
     <div class="card">
       <h2>Your Apps Script Web app URL</h2>
-      <p class="muted">Paste the URL that ends with /exec</p>
-      <input id="apiUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
+      <p class="muted">Paste the URL that ends with /exec. It is remembered on this device.</p>
+      <input id="apiUrl" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
       <button id="postBtn" onclick="runTest('POST')">Test with POST (what the app will use)</button>
       <button id="getBtn" class="secondary" onclick="runTest('GET')">Test with GET</button>
     </div>
@@ -41,6 +41,14 @@
   </main>
 
   <script>
+    var STORE_KEY = 'saunz_api_url';
+
+    // Restore the URL saved on this device (if any)
+    try {
+      var saved = localStorage.getItem(STORE_KEY);
+      if (saved) { document.getElementById('apiUrl').value = saved; }
+    } catch (e) { /* storage not available: ignore */ }
+
     function setStatus(text, cls) {
       var el = document.getElementById('status');
       el.textContent = text;
@@ -58,12 +66,31 @@
       document.getElementById('getBtn').disabled = busy;
     }
 
+    // Removes spaces / invisible characters, and anything after "?" or "#"
+    function cleanUrl(raw) {
+      var s = raw.replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+      s = s.split('#')[0].split('?')[0];
+      return s;
+    }
+
+    function looksValid(url) {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(url);
+    }
+
     async function runTest(method) {
-      var url = document.getElementById('apiUrl').value.trim();
-      if (url.indexOf('https://script.google.com/macros/s/') !== 0 || url.slice(-5) !== '/exec') {
-        setStatus('The URL must start with https://script.google.com/macros/s/ and end with /exec', 'bad');
+      var raw = document.getElementById('apiUrl').value;
+      var url = cleanUrl(raw);
+
+      if (!looksValid(url)) {
+        var head = url.slice(0, 45);
+        var tail = url.length > 12 ? url.slice(-12) : url;
+        setStatus('The URL does not look right.', 'bad');
+        showOutput('Length: ' + url.length + '\nStarts with: ' + head + '\nEnds with: ' + tail +
+                   '\n\nIt should start with https://script.google.com/macros/s/ and end with /exec');
         return;
       }
+
+      try { localStorage.setItem(STORE_KEY, url); } catch (e) { /* ignore */ }
 
       setBusy(true);
       setStatus('Contacting the API... (can take 2-5 seconds)', 'muted');
