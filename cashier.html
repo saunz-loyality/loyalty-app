@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Cashier</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 600px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .videoWrap { background: #000; border-radius: 8px; overflow: hidden; margin-top: 10px; display: none; }
+    video { width: 100%; display: block; max-height: 50vh; }
+    .cardno { font-size: 24px; font-weight: bold; letter-spacing: 2px; margin: 4px 0 8px; word-break: break-all; }
+    .badge { display: inline-block; padding: 4px 12px; border-radius: 12px; color: #fff; font-weight: bold; font-size: 14px; }
+    .badge.Active { background: #1a7f37; }
+    .badge.Completed { background: #777; }
+    .badge.Lost { background: #b00020; }
+    .dots { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .dot { width: 36px; height: 36px; border-radius: 50%; border: 3px solid #FDC82F; background: #fff; color: #D62027; font-weight: bold; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+    .dot.on { background: #D62027; color: #fff; }
+    .dot.free { font-size: 9px; }
+    .dot.free.on { background: #FDC82F; color: #D62027; }
+    .windowBox { padding: 10px 12px; border-radius: 8px; font-weight: bold; margin-top: 8px; }
+    .windowBox.open { background: #e6f4ea; color: #1a7f37; }
+    .windowBox.closed { background: #eee; color: #555; }
+    .note { margin-top: 10px; font-weight: bold; }
+    .confirmBox { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .confirmText { font-weight: bold; font-size: 16px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/iife/reader/index.js"></script>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Cashier</h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- APP -->
+    <div id="appView" style="display:none;">
+
+      <div class="card">
+        <h2>Find a card</h2>
+        <p class="muted">Scan with a USB scanner (click the box first), type the 14 digits, or use the camera.</p>
+        <input id="cardInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="Card number">
+        <button id="lookupBtn" onclick="lookup($('cardInput').value)">Look up card</button>
+        <button id="camBtn" class="secondary" onclick="startCamera()">Scan with camera</button>
+        <button id="camStopBtn" class="secondary" style="display:none;" onclick="stopCamera()">Stop camera</button>
+        <div class="videoWrap" id="videoWrap"><video id="video" playsinline muted autoplay></video></div>
+        <canvas id="work" style="display:none;"></canvas>
+        <p id="camStatus" class="muted"></p>
+        <p id="lookupMsg" class="muted"></p>
+      </div>
+
+      <div class="card" id="resultCard" style="display:none;">
+        <h2>Card</h2>
+        <div id="cardFormatted" class="cardno"></div>
+        <span id="statusBadge" class="badge"></span>
+        <p id="customerLine" style="margin:12px 0 0;"></p>
+        <p id="punchText" class="muted" style="margin:10px 0 0;"></p>
+        <div id="dots" class="dots"></div>
+        <div id="windowBox" class="windowBox"></div>
+        <div id="cardNote" class="note"></div>
+
+        <div id="saleArea" style="display:none;">
+          <button id="saleBtn" onclick="askSale()">Record $7 special</button>
+          <div id="confirmBox" class="confirmBox" style="display:none;">
+            <div id="confirmText" class="confirmText"></div>
+            <button id="confirmSaleBtn" onclick="doSale()">Yes, payment received</button>
+            <button class="secondary" onclick="cancelSale()">Cancel</button>
+          </div>
+        </div>
+        <p id="saleMsg" class="note"></p>
+
+        <button class="secondary" onclick="scanNext()">Scan another card</button>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'PASTE_YOUR_EXEC_URL_HERE';
+
+    var TOKEN_KEY = 'saunz_token';
+    var MAX_SIDE = 1280;
+    var MIN_INTERVAL = 120;
+    var readerOptions = { tryHarder: true, tryRotate: true, maxNumberOfSymbols: 1 };
+
+    var stream = null, running = false, scanBusy = false, lastRun = 0;
+    var lookupBusy = false, saleBusy = false, lastHint = 0;
+    var currentCard = null;
+    var video = document.getElementById('video');
+    var canvas = document.getElementById('work');
+    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    // Same check-digit rule as the server (Luhn)
+    function luhnValid(s) {
+      var sum = 0;
+      for (var i = s.length - 1, pos = 0; i >= 0; i--, pos++) {
+        var d = parseInt(s.charAt(i), 10);
+        if (pos % 2 === 1) { d *= 2; if (d > 9) { d -= 9; } }
+        sum += d;
+      }
+      return sum % 10 === 0;
+    }
+
+    // ---------- Views ----------
+    function showLogin() {
+      stopCamera();
+      $('appView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+    }
+
+    function showApp(user) {
+      $('loginView').style.display = 'none';
+      $('appView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+      $('resultCard').style.display = 'none';
+      setText('lookupMsg', '');
+      $('cardInput').focus();
+    }
+
+    function handleAuthLost() {
+      setToken('');
+      showLogin();
+      setText('loginMsg', 'Session ended. Please login again.', 'bad');
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          setText('loginMsg', '');
+          showApp(data.user);
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      showLogin();
+      setText('loginMsg', 'Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- Card lookup ----------
+    async function lookup(raw, successMsg) {
+      var n = String(raw || '').replace(/\D/g, '');
+      if (n.length !== 14) {
+        setText('lookupMsg', 'A card number has exactly 14 digits (you have ' + n.length + ').', 'bad');
+        return;
+      }
+      if (!luhnValid(n)) {
+        setText('lookupMsg', 'This number looks mistyped (check digit does not match).', 'bad');
+        return;
+      }
+      if (lookupBusy) { return; }
+      lookupBusy = true;
+      $('lookupBtn').disabled = true;
+      setText('lookupMsg', 'Looking up card...');
+      $('resultCard').style.display = 'none';
+
+      try {
+        var data = await callApi({ action: 'lookup_card', token: getToken(), cardNumber: n });
+        if (data.ok) {
+          setText('lookupMsg', '');
+          renderResult(data, successMsg);
+        } else if (data.code === 'auth') {
+          handleAuthLost();
+        } else {
+          setText('lookupMsg', data.error || 'Lookup failed', 'bad');
+        }
+      } catch (err) {
+        setText('lookupMsg', 'Failed: ' + err.message, 'bad');
+      }
+      lookupBusy = false;
+      $('lookupBtn').disabled = false;
+    }
+
+    function renderResult(d, successMsg) {
+      $('resultCard').style.display = 'block';
+      $('cardFormatted').textContent = d.card.formatted;
+
+      var badge = $('statusBadge');
+      badge.textContent = d.card.status;
+      badge.className = 'badge ' + d.card.status;
+
+      $('customerLine').textContent = d.customer
+        ? 'Customer: ' + d.customer.lastName + '  |  Phone ends ' + d.customer.phoneLast4
+        : 'Customer: (not found)';
+
+      $('punchText').textContent = d.card.punches + ' of ' + d.card.punchesRequired + ' punches';
+
+      var dots = $('dots');
+      dots.textContent = '';
+      for (var i = 1; i <= d.card.punchesRequired; i++) {
+        var dot = document.createElement('div');
+        dot.className = 'dot' + (i <= d.card.punches ? ' on' : '');
+        dot.textContent = i;
+        dots.appendChild(dot);
+      }
+      var free = document.createElement('div');
+      free.className = 'dot free' + (d.card.freeMealReady ? ' on' : '');
+      free.textContent = 'FREE';
+      dots.appendChild(free);
+
+      var box = $('windowBox');
+      var w = d.window;
+      if (w.open) {
+        box.className = 'windowBox open';
+        box.textContent = 'Now: ' + w.label + ' (' + w.start + ' - ' + w.end + ')  |  ' + w.nowLabel + ' (Florida)';
+      } else {
+        box.className = 'windowBox closed';
+        box.textContent = 'No $7 special right now  |  ' + w.nowLabel + ' (Florida)';
+      }
+
+      // What can the cashier do with this card right now?
+      var canSell = (d.card.status === 'Active') && w.open && !d.card.freeMealReady && !d.usedThisWindow;
+      currentCard = {
+        number: d.card.number,
+        label: w.open ? w.label : '',
+        price: (typeof d.specialPrice === 'number') ? d.specialPrice : 7
+      };
+      $('saleArea').style.display = canSell ? 'block' : 'none';
+      $('saleBtn').style.display = 'block';
+      $('confirmBox').style.display = 'none';
+
+      var note = $('cardNote');
+      if (d.card.status !== 'Active') {
+        note.className = 'note bad';
+        note.textContent = 'This card is ' + d.card.status + '. It cannot be used.';
+      } else if (d.card.freeMealReady) {
+        note.className = 'note ok';
+        note.textContent = 'FREE MEAL READY: the next $7 special is free.';
+      } else if (w.open && d.usedThisWindow) {
+        note.className = 'note bad';
+        note.textContent = 'This card already used the ' + w.label + ' special today.';
+      } else {
+        note.className = 'note';
+        note.textContent = '';
+      }
+
+      if (successMsg) { setText('saleMsg', successMsg, 'note ok'); } else { setText('saleMsg', '', 'note'); }
+    }
+
+    // ---------- Record a $7 special ----------
+    function askSale() {
+      if (!currentCard) { return; }
+      $('confirmText').textContent = 'Confirm: ' + currentCard.label + ' special, $' + currentCard.price.toFixed(2) +
+        '. Has the payment been received on the Chase POS?';
+      $('saleBtn').style.display = 'none';
+      $('confirmBox').style.display = 'block';
+    }
+
+    function cancelSale() {
+      $('confirmBox').style.display = 'none';
+      $('saleBtn').style.display = 'block';
+    }
+
+    async function doSale() {
+      if (saleBusy || !currentCard) { return; }
+      saleBusy = true;
+      $('confirmSaleBtn').disabled = true;
+      setText('saleMsg', 'Recording... (can take 2-5 seconds)', 'note');
+      var number = currentCard.number;
+
+      try {
+        var data = await callApi({ action: 'record_special', token: getToken(), cardNumber: number, paymentConfirmed: true });
+        if (data.ok) {
+          await lookup(number, 'Recorded: ' + data.transaction.windowLabel + ' special ($' +
+            Number(data.transaction.amount).toFixed(2) + '). Punches: ' + data.card.punches + ' of ' + data.card.punchesRequired + '.');
+        } else if (data.code === 'auth') {
+          handleAuthLost();
+        } else {
+          var msg = data.error || 'Could not record the sale.';
+          await lookup(number);
+          setText('saleMsg', msg, 'note bad');
+        }
+      } catch (err) {
+        setText('saleMsg', 'Connection problem. Look up the card again to see whether the sale was recorded before trying again.', 'note bad');
+      }
+      saleBusy = false;
+      $('confirmSaleBtn').disabled = false;
+    }
+
+    function scanNext() {
+      $('resultCard').style.display = 'none';
+      $('cardInput').value = '';
+      setText('lookupMsg', '');
+      startCamera();
+    }
+
+    // USB / Bluetooth scanners type the digits and press Enter
+    $('cardInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { lookup(this.value); }
+    });
+
+    // ---------- Camera ----------
+    function engineReady() {
+      return typeof ZXingWASM !== 'undefined' && typeof ZXingWASM.readBarcodes === 'function';
+    }
+
+    function onScan(text) {
+      var t = String(text || '').trim();
+      var digits = t.replace(/\D/g, '');
+      if (digits.length === 14 && digits === t && luhnValid(digits)) {
+        stopCamera();
+        $('cardInput').value = digits;
+        lookup(digits);
+      } else if (Date.now() - lastHint > 2500) {
+        lastHint = Date.now();
+        setText('camStatus', 'That barcode is not a loyalty card.', 'bad');
+      }
+    }
+
+    async function scanFrame() {
+      var vw = video.videoWidth, vh = video.videoHeight;
+      var scale = Math.min(1, MAX_SIDE / Math.max(vw, vh));
+      var w = Math.round(vw * scale), h = Math.round(vh * scale);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ctx.drawImage(video, 0, 0, w, h);
+      var imageData = ctx.getImageData(0, 0, w, h);
+      var results = await ZXingWASM.readBarcodes(imageData, readerOptions);
+      if (!running) { return; }
+      for (var i = 0; i < results.length; i++) {
+        var r = results[i];
+        if (r && r.text && r.isValid !== false) { onScan(r.text); break; }
+      }
+    }
+
+    function tick(ts) {
+      if (!running) { return; }
+      requestAnimationFrame(tick);
+      if (scanBusy || ts - lastRun < MIN_INTERVAL) { return; }
+      if (video.readyState < 2 || !video.videoWidth) { return; }
+      scanBusy = true;
+      lastRun = ts;
+      scanFrame()
+        .catch(function (err) { setText('camStatus', 'Scan error: ' + (err && err.message ? err.message : err), 'bad'); })
+        .then(function () { scanBusy = false; });
+    }
+
+    async function startCamera() {
+      if (running) { return; }
+      if (!engineReady()) {
+        setText('camStatus', 'Scanner engine did not load. Check internet and refresh.', 'bad');
+        return;
+      }
+      $('camBtn').disabled = true;
+      setText('camStatus', 'Starting camera...');
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        });
+        video.srcObject = stream;
+        await video.play();
+        $('videoWrap').style.display = 'block';
+        $('camStopBtn').style.display = 'block';
+        running = true;
+        setText('camStatus', 'Camera is running. Show the card barcode.', 'ok');
+        requestAnimationFrame(tick);
+      } catch (err) {
+        setText('camStatus', 'Camera failed. ' + (err && err.name ? err.name : '') + ' ' + (err && err.message ? err.message : ''), 'bad');
+      }
+      $('camBtn').disabled = false;
+    }
+
+    function stopCamera() {
+      running = false;
+      if (stream) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        stream = null;
+      }
+      video.srcObject = null;
+      $('videoWrap').style.display = 'none';
+      $('camStopBtn').style.display = 'none';
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin();
+        $('loginBtn').disabled = true;
+        setText('loginMsg', 'The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) { showApp(d.user); } else { setToken(''); showLogin(); }
+      } catch (e) {
+        showLogin();
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
