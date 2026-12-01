@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Register Test</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 16px; border-bottom: 5px solid #FDC82F; }
+    header h1 { margin: 0; font-size: 20px; }
+    main { padding: 16px; max-width: 600px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input { width: 100%; padding: 12px; font-size: 16px; border: 2px solid #ccc; border-radius: 8px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 12px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .cardno { font-size: 26px; font-weight: bold; letter-spacing: 2px; text-align: center; padding: 14px; background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; margin-top: 10px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <header><h1>Register Test</h1></header>
+  <main>
+
+    <div class="card">
+      <h2>1. API address</h2>
+      <input id="apiUrl" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+
+    <div class="card">
+      <h2>2. Login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginStatus" class="muted">Not logged in on this tab.</p>
+    </div>
+
+    <div class="card">
+      <h2>3. Register customer (use FAKE data for testing)</h2>
+      <label for="lastName">Last name</label>
+      <input id="lastName" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" maxlength="40">
+      <label for="phone4">Last 4 digits of phone</label>
+      <input id="phone4" type="text" inputmode="numeric" maxlength="4" autocomplete="off">
+      <button id="regBtn" onclick="doRegister(false)">Register and create card</button>
+      <button id="overrideBtn" class="secondary" style="display:none;" onclick="doRegister(true)">Issue another card anyway</button>
+      <p id="regStatus" class="muted">Nothing registered yet.</p>
+      <div id="cardNo" class="cardno" style="display:none;"></div>
+    </div>
+
+  </main>
+
+  <script>
+    var URL_KEY = 'saunz_api_url';
+    var TOKEN_KEY = 'saunz_token';
+
+    try {
+      var savedUrl = localStorage.getItem(URL_KEY);
+      if (savedUrl) { document.getElementById('apiUrl').value = savedUrl; }
+    } catch (e) { }
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function setBusy(busy) {
+      ['loginBtn', 'regBtn', 'overrideBtn'].forEach(function (id) { $(id).disabled = busy; });
+    }
+
+    function cleanUrl(raw) {
+      var s = raw.replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+      return s.split('#')[0].split('?')[0];
+    }
+
+    function looksValid(url) {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(url);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var url = cleanUrl($('apiUrl').value);
+      if (!looksValid(url)) { throw new Error('The API address does not look right.'); }
+      try { localStorage.setItem(URL_KEY, url); } catch (e) { }
+      var response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    async function doLogin() {
+      setBusy(true);
+      try {
+        setText('loginStatus', 'Logging in...', 'muted');
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          setText('loginStatus', 'Logged in as ' + data.user.displayName + ' (' + data.user.role + ')', 'ok');
+        } else {
+          setToken('');
+          setText('loginStatus', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginStatus', 'Failed: ' + err.message, 'bad');
+      }
+      setBusy(false);
+    }
+
+    async function doRegister(confirmDuplicate) {
+      setBusy(true);
+      $('overrideBtn').style.display = 'none';
+      $('cardNo').style.display = 'none';
+      try {
+        setText('regStatus', 'Registering... (can take 2-5 seconds)', 'muted');
+        var data = await callApi({
+          action: 'register_customer',
+          token: getToken(),
+          lastName: $('lastName').value,
+          phoneLast4: $('phone4').value.trim(),
+          confirmDuplicate: confirmDuplicate === true
+        });
+
+        if (data.ok) {
+          setText('regStatus', 'Registered ' + data.customer.lastName + ' (' + data.customer.id + '). Card created:', 'ok');
+          $('cardNo').textContent = data.card.formatted;
+          $('cardNo').style.display = 'block';
+          $('lastName').value = '';
+          $('phone4').value = '';
+        } else if (data.code === 'duplicate') {
+          setText('regStatus', data.error, 'bad');
+          if (data.canOverride) { $('overrideBtn').style.display = 'block'; }
+        } else if (data.code === 'auth') {
+          setToken('');
+          setText('loginStatus', 'Not logged in on this tab.', 'bad');
+          setText('regStatus', 'Please login first (step 2).', 'bad');
+        } else {
+          setText('regStatus', data.error || 'Registration failed', 'bad');
+        }
+      } catch (err) {
+        setText('regStatus', 'Failed: ' + err.message, 'bad');
+      }
+      setBusy(false);
+    }
+  </script>
+</body>
+</html>
