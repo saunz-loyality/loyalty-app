@@ -99,6 +99,14 @@
             <button class="secondary" onclick="cancelSale()">Cancel</button>
           </div>
         </div>
+                <div id="freeArea" style="display:none;">
+          <button id="freeBtn" onclick="askFree()">Redeem FREE meal</button>
+          <div id="freeConfirmBox" class="confirmBox" style="display:none;">
+            <div id="freeConfirmText" class="confirmText"></div>
+            <button id="freeConfirmBtn" onclick="doFree()">Yes, serve the free meal</button>
+            <button class="secondary" onclick="cancelFree()">Cancel</button>
+          </div>
+        </div>
         <p id="saleMsg" class="note"></p>
 
         <button class="secondary" onclick="scanNext()">Scan another card</button>
@@ -297,7 +305,11 @@
         label: w.open ? w.label : '',
         price: (typeof d.specialPrice === 'number') ? d.specialPrice : 7
       };
-      $('saleArea').style.display = canSell ? 'block' : 'none';
+            $('saleArea').style.display = canSell ? 'block' : 'none';
+      var canFree = (d.card.status === 'Active') && w.open && d.card.freeMealReady && !d.usedThisWindow;
+      $('freeArea').style.display = canFree ? 'block' : 'none';
+      $('freeBtn').style.display = 'block';
+      $('freeConfirmBox').style.display = 'none';
       $('saleBtn').style.display = 'block';
       $('confirmBox').style.display = 'none';
 
@@ -305,9 +317,15 @@
       if (d.card.status !== 'Active') {
         note.className = 'note bad';
         note.textContent = 'This card is ' + d.card.status + '. It cannot be used.';
-      } else if (d.card.freeMealReady) {
+            } else if (d.card.freeMealReady) {
         note.className = 'note ok';
-        note.textContent = 'FREE MEAL READY: the next $7 special is free.';
+        if (!w.open) {
+          note.textContent = 'FREE MEAL READY: it can be served during Breakfast, Lunch or Dinner hours.';
+        } else if (d.usedThisWindow) {
+          note.textContent = 'FREE MEAL READY, but this card already used the ' + w.label + ' special today. Serve it in another meal window.';
+        } else {
+          note.textContent = 'FREE MEAL READY: serve the next $7 special for free.';
+        }
       } else if (w.open && d.usedThisWindow) {
         note.className = 'note bad';
         note.textContent = 'This card already used the ' + w.label + ' special today.';
@@ -359,7 +377,47 @@
       $('confirmSaleBtn').disabled = false;
     }
 
+       // ---------- Redeem the FREE meal ----------
+    function askFree() {
+      if (!currentCard) { return; }
+      $('freeConfirmText').textContent = 'Serve a FREE ' + currentCard.label +
+        ' special? After this the card is finished (Completed) and the customer needs a new card.';
+      $('freeBtn').style.display = 'none';
+      $('freeConfirmBox').style.display = 'block';
+    }
+
+    function cancelFree() {
+      $('freeConfirmBox').style.display = 'none';
+      $('freeBtn').style.display = 'block';
+    }
+
+    async function doFree() {
+      if (saleBusy || !currentCard) { return; }
+      saleBusy = true;
+      $('freeConfirmBtn').disabled = true;
+      setText('saleMsg', 'Recording... (can take 2-5 seconds)', 'note');
+      var number = currentCard.number;
+
+      try {
+        var data = await callApi({ action: 'redeem_free', token: getToken(), cardNumber: number, confirmed: true });
+        if (data.ok) {
+          await lookup(number, 'FREE ' + data.transaction.windowLabel + ' special recorded. This card is now Completed.');
+        } else if (data.code === 'auth') {
+          handleAuthLost();
+        } else {
+          var msg = data.error || 'Could not record the free meal.';
+          await lookup(number);
+          setText('saleMsg', msg, 'note bad');
+        }
+      } catch (err) {
+        setText('saleMsg', 'Connection problem. Look up the card again to see whether the free meal was recorded before trying again.', 'note bad');
+      }
+      saleBusy = false;
+      $('freeConfirmBtn').disabled = false;
+    }
+
     function scanNext() {
+      
       $('resultCard').style.display = 'none';
       $('cardInput').value = '';
       setText('lookupMsg', '');
