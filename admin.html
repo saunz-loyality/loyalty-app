@@ -27,6 +27,14 @@
     .stat .num { font-size: 26px; font-weight: bold; color: #D62027; }
     .stat .lbl { font-size: 13px; color: #555; margin-top: 2px; }
     .tableWrap { overflow-x: auto; }
+    .confirmBox { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .confirmText { font-weight: bold; font-size: 16px; }
+    .cardno { font-size: 24px; font-weight: bold; letter-spacing: 2px; text-align: center; padding: 12px; background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; word-break: break-all; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; font-weight: bold; font-size: 13px; }
+    .badge.Active { background: #1a7f37; }
+    .badge.Completed { background: #777; }
+    .badge.Lost { background: #b00020; }
+    .foundRow { border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-top: 10px; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
     th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
     td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; }
@@ -67,6 +75,28 @@
       <div class="card">
         <h2>Cards and customers</h2>
         <div class="grid" id="cardGrid"></div>
+      </div>
+
+            <div class="card">
+        <h2>Lost card</h2>
+        <p class="muted">Find the customer by last name and the last 4 digits of the phone number.</p>
+        <label for="lostName">Last name</label>
+        <input id="lostName" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" maxlength="40">
+        <label for="lostPhone">Last 4 digits of phone</label>
+        <input id="lostPhone" type="text" inputmode="numeric" maxlength="4" autocomplete="off">
+        <button id="findBtn" onclick="findCards()">Find cards</button>
+        <p id="findMsg" class="muted"></p>
+        <div id="foundList"></div>
+        <div id="replaceBox" class="confirmBox" style="display:none;">
+          <div id="replaceText" class="confirmText"></div>
+          <button id="replaceBtn" onclick="doReplace()">Yes, mark lost and issue replacement</button>
+          <button class="secondary" onclick="cancelReplace()">Cancel</button>
+        </div>
+        <div id="newCardBox" style="display:none;">
+          <p class="ok">Replacement card created:</p>
+          <div id="newCardNo" class="cardno"></div>
+          <p class="muted">Write down or print this number. The old card is now Lost and can no longer be used.</p>
+        </div>
       </div>
 
       <div class="card">
@@ -251,6 +281,142 @@
       }
       busy = false;
       $('refreshBtn').disabled = false;
+    }
+
+        // ---------- Lost card ----------
+    var pendingLost = null;
+    var lostBusy = false;
+
+    function resetLostUi() {
+      $('replaceBox').style.display = 'none';
+      $('newCardBox').style.display = 'none';
+      pendingLost = null;
+    }
+
+    // Returns true when the reply means the Admin must login again
+    function lostAuthProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
+    }
+
+    async function findCards() {
+      if (lostBusy) { return; }
+      lostBusy = true;
+      $('findBtn').disabled = true;
+      resetLostUi();
+      $('foundList').textContent = '';
+      setText('findMsg', 'Searching... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({
+          action: 'admin_find_cards',
+          token: getToken(),
+          lastName: $('lostName').value,
+          phoneLast4: $('lostPhone').value.trim()
+        });
+        if (data.ok) {
+          renderFound(data.cards);
+        } else if (!lostAuthProblem(data)) {
+          setText('findMsg', data.error || 'Search failed', 'bad');
+        }
+      } catch (err) {
+        setText('findMsg', 'Failed: ' + err.message, 'bad');
+      }
+      lostBusy = false;
+      $('findBtn').disabled = false;
+    }
+
+    function renderFound(cards) {
+      var list = $('foundList');
+      list.textContent = '';
+      if (!cards.length) {
+        setText('findMsg', 'No cards found for this name and number.', 'bad');
+        return;
+      }
+      setText('findMsg', cards.length + ' card(s) found.', 'ok');
+      cards.forEach(function (c) {
+        var row = document.createElement('div');
+        row.className = 'foundRow';
+
+        var line = document.createElement('div');
+        var strong = document.createElement('strong');
+        strong.textContent = 'Card ending ' + c.cardEnding + ' ';
+        var badge = document.createElement('span');
+        badge.className = 'badge ' + c.status;
+        badge.textContent = c.status;
+        line.appendChild(strong);
+        line.appendChild(badge);
+
+        var info = document.createElement('div');
+        info.className = 'muted';
+        info.textContent = c.punches + ' punches  |  issued ' + c.issuedAt;
+
+        row.appendChild(line);
+        row.appendChild(info);
+
+        if (c.status === 'Active') {
+          var b = document.createElement('button');
+          b.textContent = 'Mark lost and issue replacement';
+          b.addEventListener('click', function () { askReplace(c); });
+          row.appendChild(b);
+        }
+        list.appendChild(row);
+      });
+    }
+
+    function askReplace(c) {
+      pendingLost = c;
+      $('replaceText').textContent = 'Mark the card ending ' + c.cardEnding + ' as LOST and issue a replacement with ' +
+        c.punches + ' punches? The old card will stop working.';
+      $('newCardBox').style.display = 'none';
+      $('replaceBox').style.display = 'block';
+      $('replaceBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function cancelReplace() {
+      $('replaceBox').style.display = 'none';
+      pendingLost = null;
+    }
+
+    async function doReplace() {
+      if (lostBusy || !pendingLost) { return; }
+      lostBusy = true;
+      $('replaceBtn').disabled = true;
+      setText('findMsg', 'Working... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({
+          action: 'admin_replace_card',
+          token: getToken(),
+          cardNumber: pendingLost.cardNumber,
+          confirmed: true
+        });
+        if (data.ok) {
+          $('replaceBox').style.display = 'none';
+          $('foundList').textContent = '';
+          $('newCardNo').textContent = data.newCard.formatted;
+          $('newCardBox').style.display = 'block';
+          setText('findMsg', 'Card ending ' + data.oldCardEnding + ' is now Lost. The replacement keeps ' +
+            data.newCard.punches + ' punches.', 'ok');
+          pendingLost = null;
+          loadSummary();
+        } else if (!lostAuthProblem(data)) {
+          $('replaceBox').style.display = 'none';
+          setText('findMsg', data.error || 'Could not replace the card', 'bad');
+          pendingLost = null;
+        }
+      } catch (err) {
+        setText('findMsg', 'Connection problem. Search again to see whether the replacement was made before trying again.', 'bad');
+      }
+      lostBusy = false;
+      $('replaceBtn').disabled = false;
     }
 
     // ---------- Start ----------
