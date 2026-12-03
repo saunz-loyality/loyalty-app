@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Admin</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 760px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .stat { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 10px; text-align: center; }
+    .stat .num { font-size: 26px; font-weight: bold; color: #D62027; }
+    .stat .lbl { font-size: 13px; color: #555; margin-top: 2px; }
+    .tableWrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+    th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
+    td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Admin</h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Admin login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- DASHBOARD -->
+    <div id="dashView" style="display:none;">
+
+      <div class="card">
+        <h2>Today <span id="dateLabel" class="muted"></span></h2>
+        <div class="grid" id="todayGrid"></div>
+        <button id="refreshBtn" class="secondary" onclick="loadSummary()">Refresh</button>
+        <p id="dashMsg" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <h2>Cards and customers</h2>
+        <div class="grid" id="cardGrid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Last 20 transactions</h2>
+        <div class="tableWrap">
+          <table>
+            <thead>
+              <tr><th>Time (Florida)</th><th>Meal</th><th>Card</th><th>Type</th><th>Amount</th><th>Cashier</th><th>Status</th></tr>
+            </thead>
+            <tbody id="txBody"></tbody>
+          </table>
+        </div>
+        <p id="txEmpty" class="muted" style="display:none;">No transactions yet.</p>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'https://script.google.com/macros/s/AKfycbyz7gp5SX1SZE1IUTDwUwqPNjXk-ucxtRGajrBdiBM3U7Zi4uneMm4HazRXdVmlkq6EMw/exec';
+
+    var TOKEN_KEY = 'saunz_token';
+    var busy = false;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    // ---------- Views ----------
+    function showLogin(message, cls) {
+      $('dashView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+      setText('loginMsg', message || '', cls);
+    }
+
+    function showDash(user) {
+      $('loginView').style.display = 'none';
+      $('dashView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          showDash(data.user);
+          await loadSummary();
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      showLogin('Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- Dashboard ----------
+    function addStat(gridId, number, label) {
+      var box = document.createElement('div');
+      box.className = 'stat';
+      var num = document.createElement('div');
+      num.className = 'num';
+      num.textContent = number;
+      var lbl = document.createElement('div');
+      lbl.className = 'lbl';
+      lbl.textContent = label;
+      box.appendChild(num);
+      box.appendChild(lbl);
+      $(gridId).appendChild(box);
+    }
+
+    function addCell(tr, text) {
+      var td = document.createElement('td');
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+
+    function cap(s) {
+      s = String(s || '');
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function render(d) {
+      var s = d.summary;
+      $('dateLabel').textContent = '(' + s.date + ', Florida)';
+
+      $('todayGrid').textContent = '';
+      addStat('todayGrid', s.specialsToday, '$7 specials sold');
+      addStat('todayGrid', s.freeToday, 'Free meals served');
+      addStat('todayGrid', '$' + s.salesToday.toFixed(2), 'Sales');
+      addStat('todayGrid', s.byWindow.breakfast, 'Breakfast');
+      addStat('todayGrid', s.byWindow.lunch, 'Lunch');
+      addStat('todayGrid', s.byWindow.dinner, 'Dinner');
+
+      $('cardGrid').textContent = '';
+      addStat('cardGrid', s.cardsActive, 'Active cards');
+      addStat('cardGrid', s.cardsCompleted, 'Completed cards');
+      addStat('cardGrid', s.cardsLost, 'Lost cards');
+      addStat('cardGrid', s.customers, 'Customers');
+
+      var body = $('txBody');
+      body.textContent = '';
+      d.recent.forEach(function (t) {
+        var tr = document.createElement('tr');
+        addCell(tr, t.time);
+        addCell(tr, cap(t.window));
+        addCell(tr, '...' + t.cardEnding);
+        addCell(tr, t.type === 'free' ? 'FREE meal' : '$7 special');
+        addCell(tr, '$' + t.amount.toFixed(2));
+        addCell(tr, t.cashier);
+        addCell(tr, cap(t.status));
+        body.appendChild(tr);
+      });
+      $('txEmpty').style.display = d.recent.length ? 'none' : 'block';
+    }
+
+    async function loadSummary() {
+      if (busy) { return; }
+      busy = true;
+      $('refreshBtn').disabled = true;
+      setText('dashMsg', 'Loading... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'admin_summary', token: getToken() });
+        if (data.ok) {
+          render(data);
+          setText('dashMsg', 'Updated.', 'ok');
+        } else if (data.code === 'forbidden') {
+          setToken('');
+          showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        } else if (data.code === 'auth') {
+          setToken('');
+          showLogin('Session ended. Please login again.', 'bad');
+        } else {
+          setText('dashMsg', data.error || 'Could not load', 'bad');
+        }
+      } catch (err) {
+        setText('dashMsg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+      $('refreshBtn').disabled = false;
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin('The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        $('loginBtn').disabled = true;
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(''); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) {
+          showDash(d.user);
+          await loadSummary();
+        } else {
+          setToken('');
+          showLogin('');
+        }
+      } catch (e) {
+        showLogin('');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
