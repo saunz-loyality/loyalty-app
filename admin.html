@@ -325,7 +325,11 @@
     }
 
     async function doVoid() {
-      if (voidBusy || !pendingVoid) { return; }
+            if (voidBusy) { return; }
+      if (!pendingVoid) {
+        setText('voidMsg', 'First click the Void button on a row of the table above.', 'bad');
+        return;
+      }
       var reason = $('voidReason').value.replace(/\s+/g, ' ').trim();
       if (reason.length < 3 || reason.length > 100) {
         setText('voidMsg', 'Please enter a reason of 3 to 100 characters.', 'bad');
