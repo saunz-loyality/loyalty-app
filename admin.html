@@ -35,6 +35,7 @@
     .badge.Completed { background: #777; }
     .badge.Lost { background: #b00020; }
     .foundRow { border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-top: 10px; }
+    button.small { width: auto; margin: 0; padding: 6px 12px; font-size: 13px; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
     th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
     td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; }
@@ -104,11 +105,19 @@
         <div class="tableWrap">
           <table>
             <thead>
-              <tr><th>Time (Florida)</th><th>Meal</th><th>Card</th><th>Type</th><th>Amount</th><th>Cashier</th><th>Status</th></tr>
+              <tr><th>Time (Florida)</th><th>Meal</th><th>Card</th><th>Type</th><th>Amount</th><th>Cashier</th><th>Status</th><th></th></tr>
             </thead>
             <tbody id="txBody"></tbody>
           </table>
         </div>
+        <p id        <div id="voidBox" class="confirmBox" style="display:none;">
+          <div id="voidText" class="confirmText"></div>
+          <label for="voidReason">Reason (required, 3 to 100 characters)</label>
+          <input id="voidReason" type="text" maxlength="100" autocomplete="off">
+          <button id="voidBtn" onclick="doVoid()">Yes, void this transaction</button>
+          <button class="secondary" onclick="cancelVoid()">Cancel</button>
+        </div>
+        <p id="voidMsg" class="muted"></p>
         <p id="txEmpty" class="muted" style="display:none;">No transactions yet.</p>
       </div>
 
@@ -252,6 +261,15 @@
         addCell(tr, '$' + t.amount.toFixed(2));
         addCell(tr, t.cashier);
         addCell(tr, cap(t.status));
+                var actionTd = document.createElement('td');
+        if (t.status === 'completed' && t.time.slice(0, 10) === s.date) {
+          var vb = document.createElement('button');
+          vb.className = 'small';
+          vb.textContent = 'Void';
+          vb.addEventListener('click', function () { askVoid(t); });
+          actionTd.appendChild(vb);
+        }
+        tr.appendChild(actionTd);
         body.appendChild(tr);
       });
       $('txEmpty').style.display = d.recent.length ? 'none' : 'block';
@@ -283,7 +301,66 @@
       $('refreshBtn').disabled = false;
     }
 
-        // ---------- Lost card ----------
+        // ---------- Void a transaction ----------
+    var pendingVoid = null;
+    var voidBusy = false;
+
+    function askVoid(t) {
+      pendingVoid = t;
+      var what = (t.type === 'free') ? 'the FREE meal' : 'the $' + t.amount.toFixed(2) + ' special';
+      var effect = (t.type === 'free')
+        ? 'The card will become Active again.'
+        : 'One punch will be removed from the card.';
+      $('voidText').textContent = 'Void ' + what + ' on card ending ' + t.cardEnding + ' (' + t.id + ', ' + t.time + ')? ' +
+        effect + ' This cannot be undone from this page.';
+      $('voidReason').value = '';
+      setText('voidMsg', '');
+      $('voidBox').style.display = 'block';
+      $('voidBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function cancelVoid() {
+      $('voidBox').style.display = 'none';
+      pendingVoid = null;
+    }
+
+    async function doVoid() {
+      if (voidBusy || !pendingVoid) { return; }
+      var reason = $('voidReason').value.replace(/\s+/g, ' ').trim();
+      if (reason.length < 3 || reason.length > 100) {
+        setText('voidMsg', 'Please enter a reason of 3 to 100 characters.', 'bad');
+        return;
+      }
+      voidBusy = true;
+      $('voidBtn').disabled = true;
+      setText('voidMsg', 'Working... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({
+          action: 'admin_void_transaction',
+          token: getToken(),
+          transactionId: pendingVoid.id,
+          reason: reason,
+          confirmed: true
+        });
+        if (data.ok) {
+          var id = pendingVoid.id;
+          $('voidBox').style.display = 'none';
+          pendingVoid = null;
+          await loadSummary();
+          setText('voidMsg', id + ' voided. The card is ' + data.card.status + ' with ' + data.card.punches + ' punches.', 'ok');
+        } else if (!lostAuthProblem(data)) {
+          $('voidBox').style.display = 'none';
+          pendingVoid = null;
+          setText('voidMsg', data.error || 'Could not void the transaction', 'bad');
+        }
+      } catch (err) {
+        setText('voidMsg', 'Connection problem. Refresh the table to see whether the void was recorded before trying again.', 'bad');
+      }
+      voidBusy = false;
+      $('voidBtn').disabled = false;
+    }
+
+    // ---------- Lost card ----------
     var pendingLost = null;
     var lostBusy = false;
 
