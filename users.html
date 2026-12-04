@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Users</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header h1 span { font-size: 12px; font-weight: normal; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 760px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    button.small { width: auto; margin: 0 6px 0 0; padding: 6px 12px; font-size: 13px; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .tableWrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 620px; }
+    th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
+    td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; }
+    .confirmBox { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .confirmText { font-weight: bold; font-size: 16px; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; font-weight: bold; font-size: 13px; }
+    .badge.Active { background: #1a7f37; }
+    .badge.Inactive { background: #b00020; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Users <span>v1</span></h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Admin login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- USERS -->
+    <div id="dashView" style="display:none;">
+      <div class="card">
+        <h2>Staff accounts</h2>
+        <div class="tableWrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Last login</th><th></th></tr>
+            </thead>
+            <tbody id="userBody"></tbody>
+          </table>
+        </div>
+
+        <div id="pinBox" class="confirmBox" style="display:none;">
+          <div id="pinText" class="confirmText"></div>
+          <label for="pin1">New 6-digit PIN</label>
+          <input id="pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+          <label for="pin2">Type the new PIN again</label>
+          <input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+          <button id="pinSaveBtn" onclick="savePin()">Save new PIN</button>
+          <button class="secondary" onclick="cancelPin()">Cancel</button>
+        </div>
+
+        <div id="statusBox" class="confirmBox" style="display:none;">
+          <div id="statusText" class="confirmText"></div>
+          <button id="statusYesBtn" onclick="doStatus()">Yes, continue</button>
+          <button class="secondary" onclick="cancelStatus()">Cancel</button>
+        </div>
+
+        <p id="msg" class="muted"></p>
+        <button id="refreshBtn" class="secondary" onclick="loadUsers()">Refresh</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'https://script.google.com/macros/s/AKfycbyz7gp5SX1SZE1IUTDwUwqPNjXk-ucxtRGajrBdiBM3U7Zi4uneMm4HazRXdVmlkq6EMw/exec';
+
+    var TOKEN_KEY = 'saunz_token';
+    var me = null;
+    var busy = false;
+    var pendingPin = null;
+    var pendingStatus = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    function cap(s) {
+      s = String(s || '');
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    // ---------- Views ----------
+    function showLogin(message, cls) {
+      me = null;
+      $('dashView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+      setText('loginMsg', message || '', cls);
+    }
+
+    function showDash(user) {
+      me = user;
+      $('loginView').style.display = 'none';
+      $('dashView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // Returns true when the reply means the person must login again
+    function authProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          showDash(data.user);
+          await loadUsers();
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      showLogin('Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- Users list ----------
+    function addCell(tr, text) {
+      var td = document.createElement('td');
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+
+    function renderUsers(users) {
+      var body = $('userBody');
+      body.textContent = '';
+      users.forEach(function (u) {
+        var isMe = me && u.username === me.username;
+        var tr = document.createElement('tr');
+        addCell(tr, u.displayName + (isMe ? ' (you)' : ''));
+        addCell(tr, u.username);
+        addCell(tr, cap(u.role));
+
+        var stTd = document.createElement('td');
+        var badge = document.createElement('span');
+        badge.className = 'badge ' + (u.status === 'active' ? 'Active' : 'Inactive');
+        badge.textContent = cap(u.status);
+        stTd.appendChild(badge);
+        tr.appendChild(stTd);
+
+        addCell(tr, u.lastLogin || '-');
+
+        var actTd = document.createElement('td');
+        var resetBtn = document.createElement('button');
+        resetBtn.className = 'small';
+        resetBtn.textContent = 'Reset PIN';
+        resetBtn.addEventListener('click', function () { askPin(u); });
+        actTd.appendChild(resetBtn);
+
+        if (!isMe) {
+          var stBtn = document.createElement('button');
+          stBtn.className = 'small secondary';
+          stBtn.textContent = (u.status === 'active') ? 'Deactivate' : 'Activate';
+          stBtn.addEventListener('click', function () {
+            askStatus(u, u.status === 'active' ? 'inactive' : 'active');
+          });
+          actTd.appendChild(stBtn);
+        }
+        tr.appendChild(actTd);
+        body.appendChild(tr);
+      });
+    }
+
+    async function loadUsers() {
+      if (busy) { return; }
+      busy = true;
+      $('refreshBtn').disabled = true;
+      setText('msg', 'Loading... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'admin_list_users', token: getToken() });
+        if (data.ok) {
+          renderUsers(data.users);
+          setText('msg', 'Updated.', 'ok');
+        } else if (!authProblem(data)) {
+          setText('msg', data.error || 'Could not load', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+      $('refreshBtn').disabled = false;
+    }
+
+    // ---------- Reset PIN ----------
+    function askPin(u) {
+      pendingPin = u;
+      var self = me && u.username === me.username;
+      $('pinText').textContent = 'Set a new PIN for ' + u.displayName + ' (' + u.username + '). ' +
+        (self ? 'You will need to login again afterwards.' : 'Their current login will end. Tell them the new PIN in person.');
+      $('pin1').value = '';
+      $('pin2').value = '';
+      $('statusBox').style.display = 'none';
+      pendingStatus = null;
+      setText('msg', '');
+      $('pinBox').style.display = 'block';
+      $('pinBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function cancelPin() {
+      $('pinBox').style.display = 'none';
+      $('pin1').value = '';
+      $('pin2').value = '';
+      pendingPin = null;
+    }
+
+    async function savePin() {
+      if (busy) { return; }
+      if (!pendingPin) {
+        setText('msg', 'First click Reset PIN on a row of the table.', 'bad');
+        return;
+      }
+      var p1 = $('pin1').value.trim();
+      var p2 = $('pin2').value.trim();
+      if (!/^\d{6}$/.test(p1)) {
+        setText('msg', 'The PIN must be exactly 6 digits.', 'bad');
+        return;
+      }
+      if (p1 !== p2) {
+        setText('msg', 'The two PINs do not match.', 'bad');
+        return;
+      }
+
+      busy = true;
+      $('pinSaveBtn').disabled = true;
+      setText('msg', 'Saving... (can take 2-5 seconds)');
+      var target = pendingPin;
+      try {
+        var data = await callApi({
+          action: 'admin_reset_pin',
+          token: getToken(),
+          username: target.username,
+          newPin: p1,
+          confirmed: true
+        });
+        $('pin1').value = '';
+        $('pin2').value = '';
+        if (data.ok) {
+          $('pinBox').style.display = 'none';
+          pendingPin = null;
+          if (data.selfReset) {
+            setToken('');
+            showLogin('Your PIN was changed. Please login again with the new PIN.', 'ok');
+          } else {
+            setText('msg', 'PIN changed for ' + target.displayName + '. Tell them the new PIN in person.', 'ok');
+          }
+        } else if (!authProblem(data)) {
+          setText('msg', data.error || 'Could not change the PIN', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Connection problem. Try the new PIN to see whether it was saved before changing it again.', 'bad');
+      }
+      busy = false;
+      $('pinSaveBtn').disabled = false;
+    }
+
+    // ---------- Activate / deactivate ----------
+    function askStatus(u, newStatus) {
+      pendingStatus = { user: u, status: newStatus };
+      $('statusText').textContent = (newStatus === 'inactive')
+        ? 'Deactivate ' + u.displayName + ' (' + u.username + ')? They are logged out immediately and cannot login.'
+        : 'Activate ' + u.displayName + ' (' + u.username + ')? They can login again with their current PIN.';
+      $('pinBox').style.display = 'none';
+      pendingPin = null;
+      setText('msg', '');
+      $('statusBox').style.display = 'block';
+      $('statusBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function cancelStatus() {
+      $('statusBox').style.display = 'none';
+      pendingStatus = null;
+    }
+
+    async function doStatus() {
+      if (busy || !pendingStatus) { return; }
+      busy = true;
+      $('statusYesBtn').disabled = true;
+      setText('msg', 'Saving... (can take 2-5 seconds)');
+      var p = pendingStatus;
+      try {
+        var data = await callApi({
+          action: 'admin_set_user_status',
+          token: getToken(),
+          username: p.user.username,
+          status: p.status,
+          confirmed: true
+        });
+        if (data.ok) {
+          $('statusBox').style.display = 'none';
+          pendingStatus = null;
+          busy = false;
+          await loadUsers();
+          setText('msg', p.user.displayName + ' is now ' + data.status + '.', 'ok');
+        } else if (!authProblem(data)) {
+          $('statusBox').style.display = 'none';
+          pendingStatus = null;
+          setText('msg', data.error || 'Could not change the status', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Connection problem. Refresh the list to see whether the change was saved.', 'bad');
+      }
+      busy = false;
+      $('statusYesBtn').disabled = false;
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin('The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        $('loginBtn').disabled = true;
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(''); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) {
+          showDash(d.user);
+          await loadUsers();
+        } else {
+          setToken('');
+          showLogin('');
+        }
+      } catch (e) {
+        showLogin('');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
