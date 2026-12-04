@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Audit Log</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header h1 span { font-size: 12px; font-weight: normal; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 900px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input, select { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; background: #fff; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button:disabled { background: #999; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .tableWrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 700px; }
+    th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
+    td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; vertical-align: top; }
+    td.wrapText { white-space: normal; min-width: 200px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Audit Log <span>v1</span></h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Admin login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- LOG -->
+    <div id="dashView" style="display:none;">
+      <div class="card">
+        <h2>Latest 100 entries (Florida time)</h2>
+        <label for="filter">Show only</label>
+        <select id="filter">
+          <option value="">All actions</option>
+          <option value="login_failed">login_failed (wrong PIN attempts)</option>
+          <option value="login_success">login_success</option>
+          <option value="logout">logout</option>
+          <option value="customer_registered">customer_registered</option>
+          <option value="special_sale">special_sale</option>
+          <option value="free_meal_redeemed">free_meal_redeemed</option>
+          <option value="transaction_voided">transaction_voided</option>
+          <option value="card_replaced">card_replaced</option>
+          <option value="pin_reset">pin_reset</option>
+          <option value="user_status_changed">user_status_changed</option>
+          <option value="user_created">user_created</option>
+          <option value="security_setup">security_setup</option>
+        </select>
+        <button id="showBtn" onclick="loadAudit()">Show</button>
+        <p id="msg" class="muted"></p>
+
+        <div class="tableWrap">
+          <table>
+            <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'https://script.google.com/macros/s/AKfycbyz7gp5SX1SZE1IUTDwUwqPNjXk-ucxtRGajrBdiBM3U7Zi4uneMm4HazRXdVmlkq6EMw/exec';
+
+    var TOKEN_KEY = 'saunz_token';
+    var busy = false;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    // ---------- Views ----------
+    function showLogin(message, cls) {
+      $('dashView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+      setText('loginMsg', message || '', cls);
+    }
+
+    function showDash(user) {
+      $('loginView').style.display = 'none';
+      $('dashView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // Returns true when the reply means the person must login again
+    function authProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          showDash(data.user);
+          await loadAudit();
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      showLogin('Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- Audit log ----------
+    function renderRows(rows) {
+      var body = $('logBody');
+      body.textContent = '';
+      if (!rows.length) {
+        var tr0 = document.createElement('tr');
+        var td0 = document.createElement('td');
+        td0.colSpan = 5;
+        td0.className = 'muted';
+        td0.textContent = 'No entries found.';
+        tr0.appendChild(td0);
+        body.appendChild(tr0);
+        return;
+      }
+      rows.forEach(function (r) {
+        var tr = document.createElement('tr');
+        [r.time, r.user, r.action, r.target, r.details].forEach(function (text, i) {
+          var td = document.createElement('td');
+          td.textContent = text;
+          if (i === 4) { td.className = 'wrapText'; }
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    async function loadAudit() {
+      if (busy) { return; }
+      busy = true;
+      $('showBtn').disabled = true;
+      setText('msg', 'Loading... (can take 3-8 seconds)');
+      try {
+        var data = await callApi({ action: 'admin_audit', token: getToken(), filter: $('filter').value });
+        if (data.ok) {
+          renderRows(data.rows);
+          setText('msg', data.rows.length + ' entries shown (searched the latest ' + data.scanned +
+            ' of ' + data.total + ' records).', 'ok');
+        } else if (!authProblem(data)) {
+          setText('msg', data.error || 'Could not load', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+      $('showBtn').disabled = false;
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin('The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        $('loginBtn').disabled = true;
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(''); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) {
+          showDash(d.user);
+          await loadAudit();
+        } else {
+          setToken('');
+          showLogin('');
+        }
+      } catch (e) {
+        showLogin('');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
