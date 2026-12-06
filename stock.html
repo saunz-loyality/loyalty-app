@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Card Stock</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header h1 span { font-size: 12px; font-weight: normal; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 800px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    button.small { width: auto; margin: 0; padding: 6px 12px; font-size: 13px; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+    .stat { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 10px; text-align: center; }
+    .stat .num { font-size: 24px; font-weight: bold; color: #D62027; }
+    .stat .lbl { font-size: 13px; color: #555; margin-top: 2px; }
+    .tableWrap { overflow-x: auto; margin-top: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 520px; }
+    th { text-align: left; background: #f0f0f0; padding: 8px 6px; }
+    td { padding: 8px 6px; border-bottom: 1px solid #eee; white-space: nowrap; }
+    .confirmBox { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 12px; margin-top: 12px; }
+    .confirmText { font-weight: bold; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Card Stock <span>v1</span></h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Admin login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- STOCK -->
+    <div id="dashView" style="display:none;">
+
+      <div class="card">
+        <h2>Stock</h2>
+        <div class="grid" id="totalGrid"></div>
+        <div class="tableWrap">
+          <table>
+            <thead><tr><th>Batch</th><th>Total</th><th>Unissued</th><th>Active</th><th>Completed</th><th>Lost</th><th></th></tr></thead>
+            <tbody id="batchBody"></tbody>
+          </table>
+        </div>
+        <button id="refreshBtn" class="secondary" onclick="loadStock()">Refresh</button>
+        <p id="msg" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <h2>Create a new batch of cards</h2>
+        <p class="muted">The new cards get real numbers and are saved as Unissued. Use a name like test1 for tests.</p>
+        <label for="batchName">Batch name (2-20 letters, numbers, - or _)</label>
+        <input id="batchName" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="20">
+        <label for="batchCount">How many cards (1 to 500)</label>
+        <input id="batchCount" type="text" inputmode="numeric" maxlength="3" autocomplete="off">
+        <button id="createBtn" onclick="askCreate()">Create batch</button>
+
+        <div id="createBox" class="confirmBox" style="display:none;">
+          <div id="createText" class="confirmText"></div>
+          <button id="createYesBtn" onclick="doCreate()">Yes, create the cards</button>
+          <button class="secondary" onclick="cancelCreate()">Cancel</button>
+        </div>
+
+        <p id="createMsg" class="muted"></p>
+        <button id="newCsvBtn" class="secondary" style="display:none;" onclick="downloadLast()">Download the new batch as CSV</button>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'https://script.googleusercontent.com/macros/echo?user_content_key=AYwcFupY8PztSEqqlAkm6QYRmFwiAWk6eu6BWjOdMRtqgIPUOVcx-X6nVfjI5RoDhi6kVeE60efIS4BcKoDQzTPAZp2N7_RQWcfz83CMEyd144dQv9OpiTupPytcAtQAiw9k_FrD6Me7wnRFMMQVRWnEIUB5UoWEhpxEBKfErcVtXKJZJMvHzTwbuSExLPHyiZAthu194FlluhA7sedx0s7ib0WcoHAy05BSC2ZwfQReMbXDwhitOlK6dME_t-0GUo7eeEWL34tsL1vQELdp5Jar1FPW2ODfWI8Er3XbD-YjbajlnHNqVq4&lib=MD_hNBiZ2lXMSwEHvujIVUWiqE4C5fROg';
+
+    var TOKEN_KEY = 'saunz_token';
+    var busy = false;
+    var pendingCreate = null;
+    var lastBatch = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    // ---------- Views ----------
+    function showLogin(message, cls) {
+      $('dashView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+      setText('loginMsg', message || '', cls);
+    }
+
+    function showDash(user) {
+      $('loginView').style.display = 'none';
+      $('dashView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // Returns true when the reply means the person must login again
+    function authProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          showDash(data.user);
+          await loadStock();
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      showLogin('Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- CSV ----------
+    function downloadCsv(label, numbers) {
+      var lines = ['card_number_formatted,card_number,batch,status'];
+      numbers.forEach(function (n) {
+        lines.push(n.formatted + ',' + n.number + ',' + label + ',' + n.status);
+      });
+      var blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'saunz-cards-' + label + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    // ---------- Stock list ----------
+    function addStat(number, label) {
+      var box = document.createElement('div');
+      box.className = 'stat';
+      var num = document.createElement('div');
+      num.className = 'num';
+      num.textContent = number;
+      var lbl = document.createElement('div');
+      lbl.className = 'lbl';
+      lbl.textContent = label;
+      box.appendChild(num);
+      box.appendChild(lbl);
+      $('totalGrid').appendChild(box);
+    }
+
+    function renderStock(d) {
+      $('totalGrid').textContent = '';
+      addStat(d.totals.unissued, 'Unissued (in stock)');
+      addStat(d.totals.active, 'Active');
+      addStat(d.totals.completed, 'Completed');
+      addStat(d.totals.lost, 'Lost');
+
+      var body = $('batchBody');
+      body.textContent = '';
+      if (!d.batches.length) {
+        var tr0 = document.createElement('tr');
+        var td0 = document.createElement('td');
+        td0.colSpan = 7;
+        td0.className = 'muted';
+        td0.textContent = 'No cards yet.';
+        tr0.appendChild(td0);
+        body.appendChild(tr0);
+        return;
+      }
+      d.batches.forEach(function (b) {
+        var tr = document.createElement('tr');
+        [b.label, b.total, b.unissued, b.active, b.completed, b.lost].forEach(function (v) {
+          var td = document.createElement('td');
+          td.textContent = v;
+          tr.appendChild(td);
+        });
+        var tdBtn = document.createElement('td');
+        if (b.label !== '(none)') {
+          var btn = document.createElement('button');
+          btn.className = 'small';
+          btn.textContent = 'Download CSV';
+          btn.addEventListener('click', function () { downloadBatch(b.label); });
+          tdBtn.appendChild(btn);
+        }
+        tr.appendChild(tdBtn);
+        body.appendChild(tr);
+      });
+    }
+
+    async function loadStock() {
+      if (busy) { return; }
+      busy = true;
+      $('refreshBtn').disabled = true;
+      setText('msg', 'Loading... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'admin_stock', token: getToken() });
+        if (data.ok) {
+          renderStock(data);
+          setText('msg', 'Updated.', 'ok');
+        } else if (!authProblem(data)) {
+          setText('msg', data.error || 'Could not load', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+      $('refreshBtn').disabled = false;
+    }
+
+    async function downloadBatch(label) {
+      if (busy) { return; }
+      busy = true;
+      setText('msg', 'Preparing the file for ' + label + '...');
+      try {
+        var data = await callApi({ action: 'admin_stock', token: getToken(), label: label });
+        if (data.ok && data.numbers) {
+          downloadCsv(label, data.numbers);
+          setText('msg', 'File saved: ' + data.numbers.length + ' cards in batch ' + label + '.', 'ok');
+        } else if (!authProblem(data)) {
+          setText('msg', data.error || 'Could not prepare the file', 'bad');
+        }
+      } catch (err) {
+        setText('msg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+    }
+
+    // ---------- Create a batch ----------
+    function askCreate() {
+      var label = $('batchName').value.trim();
+      var count = parseInt($('batchCount').value.trim(), 10);
+      if (!/^[A-Za-z0-9_-]{2,20}$/.test(label)) {
+        setText('createMsg', 'The batch name must be 2 to 20 letters, numbers, - or _ (no spaces).', 'bad');
+        return;
+      }
+      if (!(count >= 1 && count <= 500)) {
+        setText('createMsg', 'Choose a number of cards from 1 to 500.', 'bad');
+        return;
+      }
+      pendingCreate = { label: label, count: count };
+      $('createText').textContent = 'Create ' + count + ' new cards in batch "' + label +
+        '"? They get real card numbers in the database. Do not print real cards until all tests are finished.';
+      setText('createMsg', '');
+      $('newCsvBtn').style.display = 'none';
+      $('createBox').style.display = 'block';
+    }
+
+    function cancelCreate() {
+      $('createBox').style.display = 'none';
+      pendingCreate = null;
+    }
+
+    async function doCreate() {
+      if (busy || !pendingCreate) { return; }
+      busy = true;
+      $('createYesBtn').disabled = true;
+      setText('createMsg', 'Creating the cards... (can take 5-20 seconds)');
+      var p = pendingCreate;
+      try {
+        var data = await callApi({
+          action: 'admin_generate_cards',
+          token: getToken(),
+          label: p.label,
+          count: p.count,
+          confirmed: true
+        });
+        if (data.ok) {
+          $('createBox').style.display = 'none';
+          pendingCreate = null;
+          lastBatch = { label: data.label, numbers: data.numbers };
+          $('newCsvBtn').style.display = 'block';
+          setText('createMsg', data.count + ' cards created in batch ' + data.label + '. First: ' +
+            data.numbers[0].formatted + '  Last: ' + data.numbers[data.numbers.length - 1].formatted, 'ok');
+          busy = false;
+          await loadStock();
+        } else if (!authProblem(data)) {
+          $('createBox').style.display = 'none';
+          pendingCreate = null;
+          setText('createMsg', data.error || 'Could not create the batch', 'bad');
+        }
+      } catch (err) {
+        setText('createMsg', 'Connection problem. Refresh the stock list to see whether the batch was created before trying again.', 'bad');
+      }
+      busy = false;
+      $('createYesBtn').disabled = false;
+    }
+
+    function downloadLast() {
+      if (lastBatch) { downloadCsv(lastBatch.label, lastBatch.numbers); }
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin('The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        $('loginBtn').disabled = true;
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(''); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) {
+          showDash(d.user);
+          await loadStock();
+        } else {
+          setToken('');
+          showLogin('');
+        }
+      } catch (e) {
+        showLogin('');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
