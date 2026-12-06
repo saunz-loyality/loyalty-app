@@ -32,7 +32,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.0/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
-  <header><h1>SAUNz Card Print <span>v1</span></h1></header>
+  <header><h1>SAUNz Card Print <span>v2</span></h1></header>
 
   <main>
 
@@ -47,8 +47,8 @@
 
     <div class="card" id="previewCard" style="display:none;">
       <h2>Front of the card</h2>
-      <canvas id="cardCanvas" width="1050" height="600"></canvas>
-      <button id="dlBtn" onclick="downloadPng()">Download PNG (1050 x 600)</button>
+      <canvas id="cardCanvas" width="2100" height="1200"></canvas>
+      <button id="dlBtn" onclick="downloadPng()">Download PNG (2100 x 1200)</button>
       <button id="printBtn" class="secondary" onclick="window.print()">Print (3.5 x 2 inch)</button>
       <p class="muted">When printing choose Scale 100% (Actual size) and no margins.</p>
     </div>
@@ -62,15 +62,18 @@
 
   <script>
     var FRONT_SRC = 'card-front.png';
-    var CARD_W = 1050;
-    var CARD_H = 600;
 
-    // Measured position of the barcode box on the design
-    var BOX = { x: 350, y: 294, w: 663, h: 150, r: 16 };
+    // All positions below are measured on a 1050 x 600 card.
+    // SCALE = 2 gives a sharp 2100 x 1200 picture (600 dots per inch when printed at 3.5 x 2 inch).
+    var BASE_W = 1050;
+    var BASE_H = 600;
+    var SCALE = 2;
+
+    var BOX = { x: 350, y: 294, w: 663, h: 150, r: 16 };   // the barcode box on the design
     var CENTER_X = 681;          // middle of the box
     var BARS_Y = 308;            // top of the bars
     var BARS_H = 96;             // height of the bars
-    var MODULE = 4;              // width of the thinnest bar in pixels
+    var MODULE = 4;              // width of the thinnest bar
     var TEXT_Y = 431;            // baseline of the number
 
     var frontImg = new Image();
@@ -139,35 +142,43 @@
 
     function draw(number) {
       var canvas = $('cardCanvas');
-      canvas.width = CARD_W;
-      canvas.height = CARD_H;
+      canvas.width = BASE_W * SCALE;
+      canvas.height = BASE_H * SCALE;
       var ctx = canvas.getContext('2d');
+      ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);     // from here on we draw in 1050 x 600 units
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       // 1) The design as it is
-      ctx.drawImage(frontImg, 0, 0, CARD_W, CARD_H);
+      ctx.drawImage(frontImg, 0, 0, BASE_W, BASE_H);
 
       // 2) Wipe the old sample barcode box (the area around it is plain white)
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(BOX.x - 4, BOX.y - 4, BOX.w + 8, BOX.h + 8);
 
-      // 3) Redraw the box border like the original (grey, 3 px, rounded)
+      // 3) Redraw the box border like the original (grey, 3 units, rounded)
       roundRectPath(ctx, BOX.x + 1.5, BOX.y + 1.5, BOX.w - 3, BOX.h - 3, BOX.r);
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#bbbbbb';
       ctx.stroke();
 
-      // 4) The barcode (Code 128) on a hidden canvas, then copied 1:1
+      // 4) The barcode (Code 128): drawn on a hidden canvas at full sharpness, then copied 1:1
       var tmp = document.createElement('canvas');
       JsBarcode(tmp, number, {
         format: 'CODE128',
-        width: MODULE,
-        height: BARS_H,
+        width: MODULE * SCALE,
+        height: BARS_H * SCALE,
         margin: 0,
         displayValue: false,
         background: '#ffffff',
         lineColor: '#000000'
       });
-      ctx.drawImage(tmp, Math.round(CENTER_X - tmp.width / 2), BARS_Y);
+      var bw = tmp.width / SCALE;
+      var bh = tmp.height / SCALE;
+      var bx = Math.round((CENTER_X - bw / 2) * SCALE) / SCALE;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(tmp, bx, BARS_Y, bw, bh);
+      ctx.imageSmoothingEnabled = true;
 
       // 5) The number under the bars
       ctx.fillStyle = '#111111';
