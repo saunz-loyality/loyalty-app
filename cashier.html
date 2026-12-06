@@ -9,6 +9,7 @@
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
     header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     header h1 { margin: 0; font-size: 20px; }
+    header h1 span { font-size: 12px; font-weight: normal; }
     #who { font-size: 13px; text-align: right; }
     #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
     main { padding: 16px; max-width: 600px; margin: 0 auto; }
@@ -46,7 +47,7 @@
 </head>
 <body>
   <header>
-    <h1>SAUNz Cashier</h1>
+    <h1>SAUNz Cashier <span>v3</span></h1>
     <div>
       <div id="who"></div>
       <button id="logoutBtn" onclick="doLogout()">Logout</button>
@@ -69,16 +70,21 @@
     <!-- APP -->
     <div id="appView" style="display:none;">
 
+      <!-- Camera (shared by "Find a card" and "Register") -->
+      <div class="card" id="cameraCard" style="display:none;">
+        <h2 id="camTitle">Camera</h2>
+        <div class="videoWrap" id="videoWrap"><video id="video" playsinline muted autoplay></video></div>
+        <canvas id="work" style="display:none;"></canvas>
+        <p id="camStatus" class="muted"></p>
+        <button class="secondary" onclick="stopCamera()">Stop camera</button>
+      </div>
+
       <div class="card">
         <h2>Find a card</h2>
         <p class="muted">Scan with a USB scanner (click the box first), type the 14 digits, or use the camera.</p>
         <input id="cardInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="Card number">
         <button id="lookupBtn" onclick="lookup($('cardInput').value)">Look up card</button>
-        <button id="camBtn" class="secondary" onclick="startCamera()">Scan with camera</button>
-        <button id="camStopBtn" class="secondary" style="display:none;" onclick="stopCamera()">Stop camera</button>
-        <div class="videoWrap" id="videoWrap"><video id="video" playsinline muted autoplay></video></div>
-        <canvas id="work" style="display:none;"></canvas>
-        <p id="camStatus" class="muted"></p>
+        <button id="camBtn" class="secondary" onclick="startCamera('lookup')">Scan with camera</button>
         <p id="lookupMsg" class="muted"></p>
       </div>
 
@@ -100,7 +106,8 @@
             <button class="secondary" onclick="cancelSale()">Cancel</button>
           </div>
         </div>
-                <div id="freeArea" style="display:none;">
+
+        <div id="freeArea" style="display:none;">
           <button id="freeBtn" onclick="askFree()">Redeem FREE meal</button>
           <div id="freeConfirmBox" class="confirmBox" style="display:none;">
             <div id="freeConfirmText" class="confirmText"></div>
@@ -111,6 +118,25 @@
         <p id="saleMsg" class="note"></p>
 
         <button class="secondary" onclick="scanNext()">Scan another card</button>
+      </div>
+
+      <div class="card" id="registerCard">
+        <h2>Register a new customer</h2>
+        <p class="muted">Take a new card from the stock and scan it. Then enter the customer's last name and the last 4 digits of the phone number.</p>
+        <label for="regCard">New card number (scan or type)</label>
+        <input id="regCard" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="Card number">
+        <button id="regCamBtn" class="secondary" onclick="startCamera('register')">Scan the new card with camera</button>
+        <label for="regName">Last name</label>
+        <input id="regName" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" maxlength="40">
+        <label for="regPhone">Last 4 digits of phone</label>
+        <input id="regPhone" type="text" inputmode="numeric" maxlength="4" autocomplete="off">
+        <button id="regBtn" onclick="doRegister(false)">Register and activate card</button>
+        <button id="regOverrideBtn" class="secondary" style="display:none;" onclick="doRegister(true)">Issue another card anyway</button>
+        <p id="regMsg" class="note"></p>
+        <div id="regDone" style="display:none;">
+          <div id="regDoneCard" class="cardno"></div>
+          <p class="note ok">Card activated. Give this card to the customer.</p>
+        </div>
       </div>
 
     </div>
@@ -126,8 +152,9 @@
     var readerOptions = { tryHarder: true, tryRotate: true, maxNumberOfSymbols: 1 };
 
     var stream = null, running = false, scanBusy = false, lastRun = 0;
-    var lookupBusy = false, saleBusy = false, lastHint = 0;
+    var lookupBusy = false, saleBusy = false, regBusy = false, lastHint = 0;
     var currentCard = null;
+    var scanTarget = 'lookup';
     var video = document.getElementById('video');
     var canvas = document.getElementById('work');
     var ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -270,9 +297,13 @@
       badge.textContent = d.card.status;
       badge.className = 'badge ' + d.card.status;
 
-      $('customerLine').textContent = d.customer
-        ? 'Customer: ' + d.customer.lastName + '  |  Phone ends ' + d.customer.phoneLast4
-        : 'Customer: (not found)';
+      if (d.card.status === 'Unissued') {
+        $('customerLine').textContent = 'Not given to a customer yet';
+      } else {
+        $('customerLine').textContent = d.customer
+          ? 'Customer: ' + d.customer.lastName + '  |  Phone ends ' + d.customer.phoneLast4
+          : 'Customer: (not found)';
+      }
 
       $('punchText').textContent = d.card.punches + ' of ' + d.card.punchesRequired + ' punches';
 
@@ -300,36 +331,41 @@
       }
 
       // What can the cashier do with this card right now?
-      var canSell = (d.card.status === 'Active') && w.open && !d.card.freeMealReady && !d.usedThisWindow;
+      var isActive = (d.card.status === 'Active');
+      var canSell = isActive && w.open && !d.card.freeMealReady && !d.usedThisWindow;
+      var canFree = isActive && w.open && d.card.freeMealReady && !d.usedThisWindow;
       currentCard = {
         number: d.card.number,
         label: w.open ? w.label : '',
         price: (typeof d.specialPrice === 'number') ? d.specialPrice : 7
       };
-            $('saleArea').style.display = canSell ? 'block' : 'none';
-      var canFree = (d.card.status === 'Active') && w.open && d.card.freeMealReady && !d.usedThisWindow;
+      $('saleArea').style.display = canSell ? 'block' : 'none';
+      $('saleBtn').style.display = 'block';
+      $('confirmBox').style.display = 'none';
       $('freeArea').style.display = canFree ? 'block' : 'none';
       $('freeBtn').style.display = 'block';
       $('freeConfirmBox').style.display = 'none';
-      $('saleBtn').style.display = 'block';
-      $('confirmBox').style.display = 'none';
 
       var note = $('cardNote');
-      if (d.card.status !== 'Active') {
+      if (d.card.status === 'Unissued') {
+        note.className = 'note';
+        note.textContent = 'This card has not been given to a customer yet. Use "Register a new customer" below.';
+        $('regCard').value = d.card.number;
+      } else if (!isActive) {
         note.className = 'note bad';
         note.textContent = 'This card is ' + d.card.status + '. It cannot be used.';
-            } else if (d.card.freeMealReady) {
+      } else if (d.card.freeMealReady) {
         note.className = 'note ok';
         if (!w.open) {
           note.textContent = 'FREE MEAL READY: it can be served during Breakfast, Lunch or Dinner hours.';
         } else if (d.usedThisWindow) {
-          note.textContent = 'FREE MEAL READY, but this card already used the ' + w.label + ' special today. Serve it in another meal window.';
+          note.textContent = 'FREE MEAL READY, but this customer already used the ' + w.label + ' special today. Serve it in another meal window.';
         } else {
           note.textContent = 'FREE MEAL READY: serve the next $7 special for free.';
         }
       } else if (w.open && d.usedThisWindow) {
         note.className = 'note bad';
-        note.textContent = 'This card already used the ' + w.label + ' special today.';
+        note.textContent = 'This customer already used the ' + w.label + ' special today.';
       } else {
         note.className = 'note';
         note.textContent = '';
@@ -378,7 +414,7 @@
       $('confirmSaleBtn').disabled = false;
     }
 
-       // ---------- Redeem the FREE meal ----------
+    // ---------- Redeem the FREE meal ----------
     function askFree() {
       if (!currentCard) { return; }
       $('freeConfirmText').textContent = 'Serve a FREE ' + currentCard.label +
@@ -418,16 +454,77 @@
     }
 
     function scanNext() {
-      
       $('resultCard').style.display = 'none';
       $('cardInput').value = '';
       setText('lookupMsg', '');
-      startCamera();
+      startCamera('lookup');
+    }
+
+    // ---------- Register a new customer on a stock card ----------
+    async function doRegister(confirmDuplicate) {
+      if (regBusy) { return; }
+      var number = $('regCard').value.replace(/\D/g, '');
+      var lastName = $('regName').value.trim();
+      var phone4 = $('regPhone').value.trim();
+
+      if (number.length !== 14 || !luhnValid(number)) {
+        setText('regMsg', 'Scan or type a valid 14-digit card number first.', 'note bad');
+        return;
+      }
+      if (!lastName) {
+        setText('regMsg', 'Enter the last name.', 'note bad');
+        return;
+      }
+      if (!/^\d{4}$/.test(phone4)) {
+        setText('regMsg', 'Enter exactly 4 digits for the phone number.', 'note bad');
+        return;
+      }
+
+      regBusy = true;
+      $('regBtn').disabled = true;
+      $('regOverrideBtn').disabled = true;
+      $('regOverrideBtn').style.display = 'none';
+      $('regDone').style.display = 'none';
+      setText('regMsg', 'Registering... (can take 2-5 seconds)', 'note');
+
+      try {
+        var data = await callApi({
+          action: 'issue_card',
+          token: getToken(),
+          cardNumber: number,
+          lastName: lastName,
+          phoneLast4: phone4,
+          confirmDuplicate: confirmDuplicate === true
+        });
+        if (data.ok) {
+          $('regDoneCard').textContent = data.card.formatted;
+          $('regDone').style.display = 'block';
+          setText('regMsg', 'Registered ' + data.customer.lastName + ' (' + data.customer.id + ').', 'note ok');
+          $('regCard').value = '';
+          $('regName').value = '';
+          $('regPhone').value = '';
+        } else if (data.code === 'duplicate') {
+          setText('regMsg', data.error, 'note bad');
+          if (data.canOverride) { $('regOverrideBtn').style.display = 'block'; }
+        } else if (data.code === 'auth') {
+          handleAuthLost();
+        } else {
+          setText('regMsg', data.error || 'Registration failed', 'note bad');
+        }
+      } catch (err) {
+        setText('regMsg', 'Connection problem. Look up the card to see whether it was registered before trying again.', 'note bad');
+      }
+      regBusy = false;
+      $('regBtn').disabled = false;
+      $('regOverrideBtn').disabled = false;
     }
 
     // USB / Bluetooth scanners type the digits and press Enter
     $('cardInput').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { lookup(this.value); }
+    });
+    $('regCard').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { $('regName').focus(); }
     });
 
     // ---------- Camera ----------
@@ -440,8 +537,16 @@
       var digits = t.replace(/\D/g, '');
       if (digits.length === 14 && digits === t && luhnValid(digits)) {
         stopCamera();
-        $('cardInput').value = digits;
-        lookup(digits);
+        if (scanTarget === 'register') {
+          $('regCard').value = digits;
+          $('regDone').style.display = 'none';
+          setText('regMsg', 'Card scanned. Now enter the customer details.', 'note ok');
+          $('registerCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          $('regName').focus();
+        } else {
+          $('cardInput').value = digits;
+          lookup(digits);
+        }
       } else if (Date.now() - lastHint > 2500) {
         lastHint = Date.now();
         setText('camStatus', 'That barcode is not a loyalty card.', 'bad');
@@ -475,13 +580,19 @@
         .then(function () { scanBusy = false; });
     }
 
-    async function startCamera() {
+    async function startCamera(target) {
+      scanTarget = (target === 'register') ? 'register' : 'lookup';
+      $('camTitle').textContent = (scanTarget === 'register')
+        ? 'Scan the NEW card to register it'
+        : 'Scan a card to look it up';
+      $('cameraCard').style.display = 'block';
       if (running) { return; }
       if (!engineReady()) {
         setText('camStatus', 'Scanner engine did not load. Check internet and refresh.', 'bad');
         return;
       }
       $('camBtn').disabled = true;
+      $('regCamBtn').disabled = true;
       setText('camStatus', 'Starting camera...');
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -491,14 +602,15 @@
         video.srcObject = stream;
         await video.play();
         $('videoWrap').style.display = 'block';
-        $('camStopBtn').style.display = 'block';
         running = true;
         setText('camStatus', 'Camera is running. Show the card barcode.', 'ok');
         requestAnimationFrame(tick);
+        $('cameraCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (err) {
         setText('camStatus', 'Camera failed. ' + (err && err.name ? err.name : '') + ' ' + (err && err.message ? err.message : ''), 'bad');
       }
       $('camBtn').disabled = false;
+      $('regCamBtn').disabled = false;
     }
 
     function stopCamera() {
@@ -509,7 +621,8 @@
       }
       video.srcObject = null;
       $('videoWrap').style.display = 'none';
-      $('camStopBtn').style.display = 'none';
+      $('cameraCard').style.display = 'none';
+      setText('camStatus', '');
     }
 
     // ---------- Start ----------
