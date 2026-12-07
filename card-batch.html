@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAUNz Card Batch</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f6f6f6; color: #222; }
+    header { background: #D62027; color: #fff; padding: 14px 16px; border-bottom: 5px solid #FDC82F; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header h1 span { font-size: 12px; font-weight: normal; }
+    #who { font-size: 13px; text-align: right; }
+    #logoutBtn { width: auto; margin: 4px 0 0; padding: 6px 12px; font-size: 13px; background: #fff; color: #D62027; display: none; }
+    main { padding: 16px; max-width: 700px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+    h2 { margin: 0 0 10px; font-size: 17px; }
+    label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
+    input, select { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; background: #fff; }
+    button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
+    button.secondary { background: #555; }
+    button:disabled { background: #999; }
+    .ok { color: #1a7f37; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .muted { color: #666; font-size: 14px; }
+    .warn { background: #FFF4CC; border: 2px solid #FDC82F; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-top: 10px; }
+    #previewCanvas { width: 100%; max-width: 420px; height: auto; border: 1px solid #ddd; border-radius: 8px; display: none; margin-top: 10px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.0/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>SAUNz Card Batch <span>v1</span></h1>
+    <div>
+      <div id="who"></div>
+      <button id="logoutBtn" onclick="doLogout()">Logout</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- LOGIN -->
+    <div id="loginView" class="card" style="display:none;">
+      <h2>Admin login</h2>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label for="pin">6-digit PIN</label>
+      <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="loginBtn" onclick="doLogin()">Login</button>
+      <p id="loginMsg" class="muted"></p>
+    </div>
+
+    <!-- BATCH -->
+    <div id="dashView" style="display:none;">
+
+      <div class="card">
+        <h2>1. Choose a batch</h2>
+        <label for="batchSelect">Batch</label>
+        <select id="batchSelect"></select>
+        <label for="partSize">Cards in each ZIP file</label>
+        <select id="partSize" onchange="renderParts()">
+          <option value="2">2 (for tests)</option>
+          <option value="10">10</option>
+          <option value="25" selected>25</option>
+          <option value="50">50</option>
+        </select>
+        <button id="loadBtn" onclick="loadBatch()">Load batch</button>
+        <p id="loadMsg" class="muted"></p>
+        <div class="warn">Card numbers work like keys. Send the ZIP files only to the print shop and delete them from your computer afterwards. Do not print test batches.</div>
+      </div>
+
+      <div class="card" id="partsCard" style="display:none;">
+        <h2>2. Download the ZIP files</h2>
+        <div id="partsList"></div>
+        <p id="partMsg" class="muted"></p>
+        <canvas id="previewCanvas" width="2100" height="1200"></canvas>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // >>> Paste your Apps Script Web app URL (ends with /exec) between the quotes <<<
+    var API_URL = 'https://script.google.com/macros/s/AKfycbyz7gp5SX1SZE1IUTDwUwqPNjXk-ucxtRGajrBdiBM3U7Zi4uneMm4HazRXdVmlkq6EMw/exec';
+
+    var TOKEN_KEY = 'saunz_token';
+    var FRONT_SRC = 'card-front.png';
+
+    // Same measurements as card-print.html (1050 x 600 card, drawn at 2x)
+    var BASE_W = 1050;
+    var BASE_H = 600;
+    var SCALE = 2;
+    var BOX = { x: 350, y: 294, w: 663, h: 150, r: 16 };
+    var CENTER_X = 681;
+    var BARS_Y = 308;
+    var BARS_H = 96;
+    var MODULE = 4;
+    var TEXT_Y = 431;
+
+    var busy = false;
+    var batch = null;            // { label, numbers: [ {number, formatted, status} ] }
+    var frontImg = new Image();
+    var frontReady = false;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setText(id, text, cls) {
+      var el = $(id);
+      el.textContent = text;
+      el.className = cls || 'muted';
+    }
+
+    frontImg.onload = function () { frontReady = true; };
+    frontImg.onerror = function () {
+      setText('loadMsg', 'The design image card-front.png was not found in the repository.', 'bad');
+    };
+    frontImg.src = FRONT_SRC;
+
+    function apiReady() {
+      return /^https:\/\/script\.google\.com\/(a\/[^\/]+\/)?macros\/(u\/\d+\/)?s\/[A-Za-z0-9_-]+\/exec$/i.test(API_URL);
+    }
+
+    function getToken() {
+      try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function setToken(t) {
+      try {
+        if (t) { sessionStorage.setItem(TOKEN_KEY, t); } else { sessionStorage.removeItem(TOKEN_KEY); }
+      } catch (e) { }
+    }
+
+    async function callApi(payload) {
+      var response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'follow'
+      });
+      var text = await response.text();
+      try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
+    }
+
+    // ---------- Views ----------
+    function showLogin(message, cls) {
+      $('dashView').style.display = 'none';
+      $('loginView').style.display = 'block';
+      $('who').textContent = '';
+      $('logoutBtn').style.display = 'none';
+      setText('loginMsg', message || '', cls);
+    }
+
+    function showDash(user) {
+      $('loginView').style.display = 'none';
+      $('dashView').style.display = 'block';
+      $('who').textContent = user.displayName + ' (' + user.role + ')';
+      $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // Returns true when the reply means the person must login again
+    function authProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- Login / logout ----------
+    async function doLogin() {
+      $('loginBtn').disabled = true;
+      setText('loginMsg', 'Logging in... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({ action: 'login', username: $('username').value.trim(), pin: $('pin').value.trim() });
+        $('pin').value = '';
+        if (data.ok) {
+          setToken(data.token);
+          showDash(data.user);
+          await loadBatchList();
+        } else {
+          setText('loginMsg', data.error || 'Login failed', 'bad');
+        }
+      } catch (err) {
+        setText('loginMsg', 'Failed: ' + err.message, 'bad');
+      }
+      $('loginBtn').disabled = false;
+    }
+
+    async function doLogout() {
+      var t = getToken();
+      setToken('');
+      batch = null;
+      showLogin('Logged out.', 'ok');
+      try { await callApi({ action: 'logout', token: t }); } catch (e) { }
+    }
+
+    // ---------- Batches ----------
+    async function loadBatchList() {
+      setText('loadMsg', 'Loading the batch list...');
+      try {
+        var data = await callApi({ action: 'admin_stock', token: getToken() });
+        if (data.ok) {
+          var sel = $('batchSelect');
+          sel.textContent = '';
+          var list = data.batches.filter(function (b) { return b.label !== '(none)'; });
+          if (!list.length) {
+            setText('loadMsg', 'No batches yet. Create one on the stock page first.', 'bad');
+            return;
+          }
+          list.forEach(function (b) {
+            var opt = document.createElement('option');
+            opt.value = b.label;
+            opt.textContent = b.label + ' (' + b.total + ' cards)';
+            sel.appendChild(opt);
+          });
+          setText('loadMsg', '');
+        } else if (!authProblem(data)) {
+          setText('loadMsg', data.error || 'Could not load the batches', 'bad');
+        }
+      } catch (err) {
+        setText('loadMsg', 'Failed: ' + err.message, 'bad');
+      }
+    }
+
+    async function loadBatch() {
+      if (busy) { return; }
+      var label = $('batchSelect').value;
+      if (!label) { setText('loadMsg', 'Choose a batch first.', 'bad'); return; }
+      busy = true;
+      $('loadBtn').disabled = true;
+      setText('loadMsg', 'Loading ' + label + '...');
+      $('partsCard').style.display = 'none';
+      try {
+        var data = await callApi({ action: 'admin_stock', token: getToken(), label: label });
+        if (data.ok && data.numbers && data.numbers.length) {
+          batch = { label: label, numbers: data.numbers };
+          setText('loadMsg', 'Batch ' + label + ': ' + data.numbers.length + ' cards loaded.', 'ok');
+          renderParts();
+        } else if (!authProblem(data)) {
+          setText('loadMsg', data.error || 'This batch has no cards.', 'bad');
+        }
+      } catch (err) {
+        setText('loadMsg', 'Failed: ' + err.message, 'bad');
+      }
+      busy = false;
+      $('loadBtn').disabled = false;
+    }
+
+    function renderParts() {
+      if (!batch) { return; }
+      var size = parseInt($('partSize').value, 10);
+      var total = batch.numbers.length;
+      var parts = Math.ceil(total / size);
+      var list = $('partsList');
+      list.textContent = '';
+      for (var p = 0; p < parts; p++) {
+        (function (index) {
+          var from = index * size + 1;
+          var to = Math.min(total, (index + 1) * size);
+          var btn = document.createElement('button');
+          btn.className = 'secondary';
+          btn.textContent = 'Part ' + (index + 1) + ': cards ' + from + ' to ' + to + ' (ZIP)';
+          btn.addEventListener('click', function () { buildPart(index); });
+          list.appendChild(btn);
+        })(p);
+      }
+      setText('partMsg', '');
+      $('partsCard').style.display = 'block';
+    }
+
+    // ---------- Drawing one card (same design as card-print.html) ----------
+    function roundRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y, x + w, y + r, r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x, y + h, x, y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+      ctx.closePath();
+    }
+
+    function drawSpaced(ctx, text, centerX, y, spacing) {
+      var widths = [];
+      var total = 0;
+      for (var i = 0; i < text.length; i++) {
+        var w = ctx.measureText(text.charAt(i)).width;
+        widths.push(w);
+        total += w;
+      }
+      total += spacing * (text.length - 1);
+      var x = centerX - total / 2;
+      ctx.textAlign = 'left';
+      for (var j = 0; j < text.length; j++) {
+        ctx.fillText(text.charAt(j), x, y);
+        x += widths[j] + spacing;
+      }
+    }
+
+    function drawCard(canvas, number, formatted) {
+      canvas.width = BASE_W * SCALE;
+      canvas.height = BASE_H * SCALE;
+      var ctx = canvas.getContext('2d');
+      ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      ctx.drawImage(frontImg, 0, 0, BASE_W, BASE_H);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(BOX.x - 4, BOX.y - 4, BOX.w + 8, BOX.h + 8);
+
+      roundRectPath(ctx, BOX.x + 1.5, BOX.y + 1.5, BOX.w - 3, BOX.h - 3, BOX.r);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#bbbbbb';
+      ctx.stroke();
+
+      var tmp = document.createElement('canvas');
+      JsBarcode(tmp, number, {
+        format: 'CODE128',
+        width: MODULE * SCALE,
+        height: BARS_H * SCALE,
+        margin: 0,
+        displayValue: false,
+        background: '#ffffff',
+        lineColor: '#000000'
+      });
+      var bw = tmp.width / SCALE;
+      var bh = tmp.height / SCALE;
+      var bx = Math.round((CENTER_X - bw / 2) * SCALE) / SCALE;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(tmp, bx, BARS_Y, bw, bh);
+      ctx.imageSmoothingEnabled = true;
+
+      ctx.fillStyle = '#111111';
+      ctx.font = 'bold 26px Arial, Helvetica, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+      drawSpaced(ctx, formatted, CENTER_X, TEXT_Y, 4);
+    }
+
+    function canvasToBlob(canvas) {
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (blob) {
+          if (blob) { resolve(blob); } else { reject(new Error('Could not create the image.')); }
+        }, 'image/png');
+      });
+    }
+
+    function pause() {
+      return new Promise(function (resolve) { setTimeout(resolve, 0); });
+    }
+
+    // ---------- Build one ZIP ----------
+    async function buildPart(index) {
+      if (busy || !batch) { return; }
+      if (typeof JSZip === 'undefined' || typeof JsBarcode === 'undefined') {
+        setText('partMsg', 'A library did not load. Check internet and refresh the page.', 'bad');
+        return;
+      }
+      if (!frontReady) {
+        setText('partMsg', 'The design image is not loaded yet. Wait a moment and try again.', 'bad');
+        return;
+      }
+
+      busy = true;
+      var buttons = $('partsList').getElementsByTagName('button');
+      for (var b = 0; b < buttons.length; b++) { buttons[b].disabled = true; }
+      $('loadBtn').disabled = true;
+
+      var size = parseInt($('partSize').value, 10);
+      var start = index * size;
+      var slice = batch.numbers.slice(start, start + size);
+      var canvas = $('previewCanvas');
+      canvas.style.display = 'block';
+
+      try {
+        var zip = new JSZip();
+        var csv = ['file,card_number_formatted,card_number,status'];
+
+        for (var i = 0; i < slice.length; i++) {
+          setText('partMsg', 'Drawing card ' + (i + 1) + ' of ' + slice.length + '...');
+          var n = slice[i];
+          drawCard(canvas, n.number, n.formatted);
+          var blob = await canvasToBlob(canvas);
+          var seq = ('000' + (start + i + 1)).slice(-3);
+          var fileName = batch.label + '-' + seq + '-' + n.number + '-front.png';
+          zip.file(fileName, blob);
+          csv.push(fileName + ',' + n.formatted + ',' + n.number + ',' + n.status);
+          await pause();
+        }
+        zip.file('list.csv', csv.join('\r\n') + '\r\n');
+
+        setText('partMsg', 'Packing the ZIP file...');
+        var out = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+
+        var url = URL.createObjectURL(out);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'saunz-cards-' + batch.label + '-part' + (index + 1) + '.zip';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+
+        setText('partMsg', 'Part ' + (index + 1) + ' saved: ' + slice.length + ' cards.', 'ok');
+      } catch (err) {
+        setText('partMsg', 'Failed: ' + (err && err.message ? err.message : err), 'bad');
+      }
+
+      for (var c = 0; c < buttons.length; c++) { buttons[c].disabled = false; }
+      $('loadBtn').disabled = false;
+      busy = false;
+    }
+
+    // ---------- Start ----------
+    async function init() {
+      if (!apiReady()) {
+        showLogin('The API address is not set in this page yet (see API_URL in the code).', 'bad');
+        $('loginBtn').disabled = true;
+        return;
+      }
+      var t = getToken();
+      if (!t) { showLogin(''); return; }
+      try {
+        var d = await callApi({ action: 'whoami', token: t });
+        if (d.ok) {
+          showDash(d.user);
+          await loadBatchList();
+        } else {
+          setToken('');
+          showLogin('');
+        }
+      } catch (e) {
+        showLogin('');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
