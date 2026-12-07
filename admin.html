@@ -39,12 +39,13 @@
     .badge.Active { background: #1a7f37; }
     .badge.Completed { background: #777; }
     .badge.Lost { background: #b00020; }
+    .badge.Unissued { background: #0b5ed7; }
     .foundRow { border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-top: 10px; }
   </style>
 </head>
 <body>
   <header>
-    <h1>SAUNz Admin <span>v6</span></h1>
+    <h1>SAUNz Admin <span>v7</span></h1>
     <div>
       <div id="who"></div>
       <button id="logoutBtn" onclick="doLogout()">Logout</button>
@@ -91,13 +92,16 @@
         <div id="foundList"></div>
         <div id="replaceBox" class="confirmBox" style="display:none;">
           <div id="replaceText" class="confirmText"></div>
-          <button id="replaceBtn" onclick="doReplace()">Yes, mark lost and issue replacement</button>
+          <label for="newCardInput">Replacement card: take a NEW card from the stock, then scan it with the USB scanner (click the box first) or type its number</label>
+          <input id="newCardInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="New card number">
+          <button id="replaceBtn" onclick="doReplace()">Yes, mark lost and activate the replacement</button>
           <button class="secondary" onclick="cancelReplace()">Cancel</button>
+          <p id="replaceMsg" class="muted"></p>
         </div>
         <div id="newCardBox" style="display:none;">
-          <p class="ok">Replacement card created:</p>
+          <p class="ok">Replacement card activated:</p>
           <div id="newCardNo" class="cardno"></div>
-          <p class="muted">Write down or print this number. The old card is now Lost and can no longer be used.</p>
+          <p class="muted">Give this card to the customer. The old card is now Lost and can no longer be used.</p>
         </div>
       </div>
 
@@ -164,6 +168,17 @@
       try { return JSON.parse(text); } catch (e) { throw new Error('The reply was not JSON.'); }
     }
 
+    // Same check-digit rule as the server (Luhn)
+    function luhnValid(s) {
+      var sum = 0;
+      for (var i = s.length - 1, pos = 0; i >= 0; i--, pos++) {
+        var d = parseInt(s.charAt(i), 10);
+        if (pos % 2 === 1) { d *= 2; if (d > 9) { d -= 9; } }
+        sum += d;
+      }
+      return sum % 10 === 0;
+    }
+
     // ---------- Views ----------
     function showLogin(message, cls) {
       $('dashView').style.display = 'none';
@@ -178,6 +193,21 @@
       $('dashView').style.display = 'block';
       $('who').textContent = user.displayName + ' (' + user.role + ')';
       $('logoutBtn').style.display = 'inline-block';
+    }
+
+    // Returns true when the reply means the Admin must login again
+    function lostAuthProblem(data) {
+      if (data.code === 'forbidden') {
+        setToken('');
+        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
+        return true;
+      }
+      if (data.code === 'auth') {
+        setToken('');
+        showLogin('Session ended. Please login again.', 'bad');
+        return true;
+      }
+      return false;
     }
 
     // ---------- Login / logout ----------
@@ -372,22 +402,8 @@
     function resetLostUi() {
       $('replaceBox').style.display = 'none';
       $('newCardBox').style.display = 'none';
+      setText('replaceMsg', '');
       pendingLost = null;
-    }
-
-    // Returns true when the reply means the Admin must login again
-    function lostAuthProblem(data) {
-      if (data.code === 'forbidden') {
-        setToken('');
-        showLogin('This page is for Admins only. Please login with an Admin account.', 'bad');
-        return true;
-      }
-      if (data.code === 'auth') {
-        setToken('');
-        showLogin('Session ended. Please login again.', 'bad');
-        return true;
-      }
-      return false;
     }
 
     async function findCards() {
@@ -446,7 +462,7 @@
 
         if (c.status === 'Active') {
           var b = document.createElement('button');
-          b.textContent = 'Mark lost and issue replacement';
+          b.textContent = 'Mark lost and replace';
           b.addEventListener('click', function () { askReplace(c); });
           row.appendChild(b);
         }
@@ -456,11 +472,14 @@
 
     function askReplace(c) {
       pendingLost = c;
-      $('replaceText').textContent = 'Mark the card ending ' + c.cardEnding + ' as LOST and issue a replacement with ' +
-        c.punches + ' punches? The old card will stop working.';
+      $('replaceText').textContent = 'Mark the card ending ' + c.cardEnding + ' as LOST? The old card will stop working. ' +
+        'The new card will keep ' + c.punches + ' punches.';
+      $('newCardInput').value = '';
+      setText('replaceMsg', '');
       $('newCardBox').style.display = 'none';
       $('replaceBox').style.display = 'block';
       $('replaceBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      $('newCardInput').focus();
     }
 
     function cancelReplace() {
@@ -469,15 +488,26 @@
     }
 
     async function doReplace() {
-      if (lostBusy || !pendingLost) { return; }
+      if (lostBusy) { return; }
+      if (!pendingLost) {
+        setText('replaceMsg', 'First click "Mark lost and replace" on a card above.', 'bad');
+        return;
+      }
+      var fresh = $('newCardInput').value.replace(/\D/g, '');
+      if (fresh.length !== 14 || !luhnValid(fresh)) {
+        setText('replaceMsg', 'Scan or type the 14-digit number of the NEW card (check the digits).', 'bad');
+        return;
+      }
+
       lostBusy = true;
       $('replaceBtn').disabled = true;
-      setText('findMsg', 'Working... (can take 2-5 seconds)');
+      setText('replaceMsg', 'Working... (can take 2-5 seconds)');
       try {
         var data = await callApi({
           action: 'admin_replace_card',
           token: getToken(),
           cardNumber: pendingLost.cardNumber,
+          newCardNumber: fresh,
           confirmed: true
         });
         if (data.ok) {
@@ -485,17 +515,15 @@
           $('foundList').textContent = '';
           $('newCardNo').textContent = data.newCard.formatted;
           $('newCardBox').style.display = 'block';
-          setText('findMsg', 'Card ending ' + data.oldCardEnding + ' is now Lost. The replacement keeps ' +
+          setText('findMsg', 'Card ending ' + data.oldCardEnding + ' is now Lost. The new card keeps ' +
             data.newCard.punches + ' punches.', 'ok');
           pendingLost = null;
           loadSummary();
         } else if (!lostAuthProblem(data)) {
-          $('replaceBox').style.display = 'none';
-          setText('findMsg', data.error || 'Could not replace the card', 'bad');
-          pendingLost = null;
+          setText('replaceMsg', data.error || 'Could not replace the card', 'bad');
         }
       } catch (err) {
-        setText('findMsg', 'Connection problem. Search again to see whether the replacement was made before trying again.', 'bad');
+        setText('replaceMsg', 'Connection problem. Search again to see whether the replacement was made before trying again.', 'bad');
       }
       lostBusy = false;
       $('replaceBtn').disabled = false;
