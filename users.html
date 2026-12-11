@@ -16,7 +16,7 @@
     .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
     h2 { margin: 0 0 10px; font-size: 17px; }
     label { display: block; margin: 10px 0 4px; font-size: 14px; color: #444; }
-    input { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; }
+    input, select { width: 100%; padding: 12px; font-size: 18px; border: 2px solid #ccc; border-radius: 8px; background: #fff; }
     button { background: #D62027; color: #fff; border: 0; border-radius: 8px; padding: 14px 20px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; margin-top: 10px; }
     button.secondary { background: #555; }
     button:disabled { background: #999; }
@@ -37,10 +37,9 @@
 </head>
 <body>
   <header>
-    <h1>SAUNz Users <span>v1</span></h1>
+    <h1>SAUNz Users <span>v2</span></h1>
     <div>
-    <div style="text-align:right; margin-bottom:4px;"><a href="index.html" style="display:inline-block; background:#fff; color:#D62027; font-size:13px; font-weight:bold; text-decoration:none; padding:6px 12px; border-radius:8px;">&larr; Home</a></div>
-<div id="who"></div>
+      <div id="who"></div>
       <button id="logoutBtn" onclick="doLogout()">Logout</button>
     </div>
   </header>
@@ -55,8 +54,7 @@
       <label for="pin">6-digit PIN</label>
       <input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
       <button id="loginBtn" onclick="doLogin()">Login</button>
-      <a href="index.html" style="display:block; text-align:center; background:#555; color:#fff; font-weight:bold; text-decoration:none; padding:14px 20px; border-radius:8px; margin-top:10px;">&larr; Home</a>
-<p id="loginMsg" class="muted"></p>
+      <p id="loginMsg" class="muted"></p>
     </div>
 
     <!-- USERS -->
@@ -90,6 +88,26 @@
 
         <p id="msg" class="muted"></p>
         <button id="refreshBtn" class="secondary" onclick="loadUsers()">Refresh</button>
+      </div>
+
+      <div class="card">
+        <h2>Add a staff member</h2>
+        <p class="muted">Tell the person their username and PIN in private. Never send a PIN in a message.</p>
+        <label for="newUser">Username (3 to 20 letters or numbers)</label>
+        <input id="newUser" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="20">
+        <label for="newName">Name shown on the screen</label>
+        <input id="newName" type="text" autocomplete="off" autocapitalize="words" spellcheck="false" maxlength="40">
+        <label for="newRole">Role</label>
+        <select id="newRole">
+          <option value="cashier">Cashier (sales and new customers)</option>
+          <option value="admin">Admin (everything)</option>
+        </select>
+        <label for="newPin1">6-digit PIN</label>
+        <input id="newPin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+        <label for="newPin2">Type the PIN again</label>
+        <input id="newPin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+        <button id="addBtn" onclick="addUser()">Create account</button>
+        <p id="addMsg" class="muted"></p>
       </div>
     </div>
   </main>
@@ -388,6 +406,64 @@
       }
       busy = false;
       $('statusYesBtn').disabled = false;
+    }
+
+    // ---------- Add a staff member ----------
+    async function addUser() {
+      if (busy) { return; }
+      var username = $('newUser').value.trim().toLowerCase();
+      var name = $('newName').value.replace(/\s+/g, ' ').trim();
+      var role = $('newRole').value;
+      var p1 = $('newPin1').value.trim();
+      var p2 = $('newPin2').value.trim();
+
+      if (!/^[a-z0-9]{3,20}$/.test(username)) {
+        setText('addMsg', 'The username must be 3 to 20 letters or numbers (no spaces).', 'bad');
+        return;
+      }
+      if (!name) {
+        setText('addMsg', 'Enter the name shown on the screen.', 'bad');
+        return;
+      }
+      if (!/^\d{6}$/.test(p1)) {
+        setText('addMsg', 'The PIN must be exactly 6 digits.', 'bad');
+        return;
+      }
+      if (p1 !== p2) {
+        setText('addMsg', 'The two PINs do not match.', 'bad');
+        return;
+      }
+
+      busy = true;
+      $('addBtn').disabled = true;
+      setText('addMsg', 'Creating the account... (can take 2-5 seconds)');
+      try {
+        var data = await callApi({
+          action: 'admin_create_user',
+          token: getToken(),
+          username: username,
+          displayName: name,
+          role: role,
+          pin: p1,
+          confirmed: true
+        });
+        $('newPin1').value = '';
+        $('newPin2').value = '';
+        if (data.ok) {
+          $('newUser').value = '';
+          $('newName').value = '';
+          busy = false;
+          await loadUsers();
+          setText('addMsg', 'Account created for ' + data.user.displayName + ' (' + data.user.role +
+            '). Tell them the username and PIN in person.', 'ok');
+        } else if (!authProblem(data)) {
+          setText('addMsg', data.error || 'Could not create the account', 'bad');
+        }
+      } catch (err) {
+        setText('addMsg', 'Connection problem. Refresh the list to see whether the account was created before trying again.', 'bad');
+      }
+      busy = false;
+      $('addBtn').disabled = false;
     }
 
     // ---------- Start ----------
